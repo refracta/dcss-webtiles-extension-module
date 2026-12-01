@@ -193,10 +193,12 @@ export function applyXMasTheme() {
 
         #lobby a, #lobby a:link, #lobby a:visited, #lobby a:active {
             color: #ffffff !important;
-            text-decoration: none;
             transition: color 0.3s ease;
             position: relative;
             z-index: 2;
+        }
+        #lobby a:not(:where(#banner a)) {
+            text-decoration: none;
         }
         #lobby a:hover {
             color: #ff4500 !important;
