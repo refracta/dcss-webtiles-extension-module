@@ -48,10 +48,11 @@ async function fixture(t, options = {}) {
         connection.on('message', message => {
             const data = JSON.parse(message.utf8Data);
             if (data.msg === 'login' && state.login) {
-                send(connection, {msg: 'login_success', username: 'wtrec'}, {msg: 'lobby_clear'},
+                send(connection, {msg: 'login_success', username: 'wtrec', wtrec_protocol: options.protocol}, {msg: 'lobby_clear'},
                     ...lobbyEntries.map(entry => ({msg: 'lobby_entry', ...entry})), {msg: 'lobby_complete'});
             } else if (data.msg === 'watch') {
                 connection.watchedUsername = data.username;
+                connection.targetId = data.wtrec_lobby_id;
                 state.watches.push(connection);
                 if (state.start) send(connection,
                     {msg: 'game_client', version: 'test', content: '<html><head></head><body></body></html>'},
@@ -239,7 +240,8 @@ test('the tournament end is exclusive and does not retain period-only eligibilit
 
 test('recordAll starts promptly, shares resource fetches and watches one version per player', async t => {
     const s = await fixture(t, {
-        username: 'Player', config: {recordAll: true, queueIntervalMs: 30000},
+        username: 'Player', config: {recordAll: true, queueIntervalMs: 30000, socketLoginTimeoutMs: 2500,
+            socketConnectTimeoutMs: 2500, recordingStartTimeoutMs: 2500, socketIdleTimeoutMs: 3000},
         lobbyEntries: [{id: 1, username: 'Player'}, {id: 2, username: 'Player'}, {id: 3, username: 'Second'}]
     });
     await s.waitFor(() => s.logs.split('record started (').length === 3);
@@ -252,4 +254,16 @@ test('recordAll starts promptly, shares resource fetches and watches one version
     assert.equal(archive.data.find(m => m.msg === 'wtrec_input').key, 'Tab');
     s.send(s.connections[0], {msg: 'lobby_remove', id: 1});
     await s.waitFor(() => s.watches.length === 3);
+});
+
+
+test('v2 stays out of the roster on older servers and selects an advertised session ID on patched ones', async t => {
+    const cfg = {username: 'Player', config: {recordAll: true, requireRecorderProtocol: true}};
+    const old = await fixture(t, cfg);
+    await old.waitFor(() => old.logs.includes('Waiting for WebTiles recorder protocol'));
+    await delay(200);
+    assert.equal(old.watches.length, 0);
+    const patched = await fixture(t, {...cfg, protocol: 1});
+    await patched.waitFor(() => patched.watches.length === 1);
+    assert.equal(patched.watches[0].targetId, 1);
 });

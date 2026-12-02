@@ -215,6 +215,7 @@ if (config.recordAll !== true) {
     setInterval(refreshDonorRecordingUsernames, DONATION_REFRESH_INTERVAL_MS).unref();
 }
 let lobbySocket;
+let wakeLobby;
 let wakeReconnect;
 async function shutdown() {
     if (shuttingDown) return;
@@ -267,6 +268,7 @@ while (!shuttingDown) {
     function reconcileSoon() {
         if (!scheduled) scheduled = setImmediate(reconcile);
     }
+    wakeLobby = reconcileSoon;
     try {
         await new Promise((resolve, reject) => {
             socket = lobbySocket = createSocket('lobby', data => {
@@ -312,6 +314,7 @@ while (!shuttingDown) {
     } catch (error) {
         if (!shuttingDown) console.error(new Date(), `lobby reconnect in ${RECONNECT_DELAY_MS}ms: ${error.message}`);
     } finally {
+        wakeLobby = null;
         clearImmediate(scheduled);
         clearInterval(interval);
         terminateSocket(socket, 'lobby reconnect');
@@ -474,6 +477,12 @@ function launchWTREC(username, reason, signature, targetId) {
         activeRecordings.delete(key);
         stoppingRecordings.delete(key);
         retryNotBefore.set(key, {id: signature, until: Date.now() + RECORDING_RETRY_DELAY_MS});
+        if (!shuttingDown) {
+            wakeLobby?.();
+            if (completedSessions.get(key) !== signature) {
+                setTimeout(() => wakeLobby?.(), RECORDING_RETRY_DELAY_MS + 1).unref();
+            }
+        }
     };
     const finish = (endMessage, interrupted = false) => {
         if (!finishing) {
