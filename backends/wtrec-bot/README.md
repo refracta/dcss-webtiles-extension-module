@@ -57,3 +57,19 @@ WebSocket servers and temporary recordings; no live account or production data
 is needed. They cover stalled handshakes, receive inactivity, live heartbeats,
 handler failures, donor recording/save, lobby reconnect deduplication, partial
 save/retry, failed or hung resource requests, and stalled login/watch startup.
+
+Set `recordAll: true` on a dedicated recorder to attempt every gameplay lobby entry.
+It watches one session per player when the server lists multiple versions. Recording
+starts on lobby changes, with a periodic reconciliation for retries. Resource bundles
+are shared between concurrent sessions. SIGTERM flushes active segments as interrupted
+recordings. A completed session is not watched again while its lobby IDs stay unchanged.
+
+CNC's optional `webserver-patches/wtrec-game-input.patch` adds authenticated
+session selection and command metadata for the two recorder accounts. Install
+it in the site's WebTiles patch directory. The player receives a recording
+notice and can use `/wtrec-keys off` or `/wtrec-keys on` for the current game
+session. Only single gameplay commands and game cell clicks in command/target
+mode are relayed. Login, chat, prompts, and pasted text are excluded. v2 is
+omitted from spectator counts. Set `requireRecorderProtocol: true` on v2 so
+it waits for the updated server before watching. No historical inputs can be
+recovered from spectator-only archives.

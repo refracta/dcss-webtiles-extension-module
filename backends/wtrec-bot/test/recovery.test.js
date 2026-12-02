@@ -236,3 +236,20 @@ test('the tournament end is exclusive and does not retain period-only eligibilit
     const recording = await s.readRecording((await s.recordings())[0]);
     assert.equal(recording.interrupted, undefined);
 });
+
+test('recordAll starts promptly, shares resource fetches and watches one version per player', async t => {
+    const s = await fixture(t, {
+        username: 'Player', config: {recordAll: true, queueIntervalMs: 30000},
+        lobbyEntries: [{id: 1, username: 'Player'}, {id: 2, username: 'Player'}, {id: 3, username: 'Second'}]
+    });
+    await s.waitFor(() => s.logs.split('record started (').length === 3);
+    assert.deepEqual(s.watches.map(w => w.watchedUsername).sort(), ['Player', 'Second']);
+    assert.equal(s.requests, 1);
+    const player = s.watches.find(w => w.watchedUsername === 'Player');
+    s.send(player, {msg: 'wtrec_input', key: 'Tab', seq: 1}, {msg: 'go_lobby'});
+    await s.waitFor(async () => (await s.recordings()).length === 1);
+    const archive = await s.readRecording((await s.recordings())[0]);
+    assert.equal(archive.data.find(m => m.msg === 'wtrec_input').key, 'Tab');
+    s.send(s.connections[0], {msg: 'lobby_remove', id: 1});
+    await s.waitFor(() => s.watches.length === 3);
+});

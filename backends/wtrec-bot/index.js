@@ -11,7 +11,12 @@ fs.mkdirSync('data/resources', {recursive: true});
 fs.mkdirSync('data/wtrec', {recursive: true});
 const config = JSON.parse(fs.readFileSync('config.json', 'utf8'));
 const activeRecordings = new Set();
-const queuedRecordings = new Set();
+const resourceBundles = new Map();
+const stoppingRecordings = new Map();
+const sessionDecisions = new Map();
+const completedSessions = new Map();
+const nextVersion = new Map();
+let shuttingDown = false;
 const retryNotBefore = new Map();
 const CONNECT_TIMEOUT_MS = timeoutSetting('socketConnectTimeoutMs', 20_000);
 const IDLE_TIMEOUT_MS = timeoutSetting('socketIdleTimeoutMs', 90_000);
@@ -71,10 +76,11 @@ for (const username of FORCED_DONOR_RECORDING_USERNAMES) {
 }
 
 function getRecordingReason(data) {
-    if (!data.username || data.username === 'CNCPublicChat') {
+    if (!/^[a-z0-9_-]+$/i.test(data.username || '') || getUsernameKey(data.username) === 'cncpublicchat') {
         return null;
     }
 
+    if (config.recordAll === true) return 'all';
     if (isDonorRecordingUsername(data.username)) {
         return 'donor';
     }
@@ -87,29 +93,13 @@ function getRecordingReason(data) {
 }
 
 function getCurrentRecordingReason(entry, specialPeriodActive) {
-    if (!entry.username || getUsernameKey(entry.username) === 'cncpublicchat') return null;
+    if (!/^[a-z0-9_-]+$/i.test(entry.username || '') || getUsernameKey(entry.username) === 'cncpublicchat') return null;
+    if (config.recordAll === true) return 'all';
     if (isDonorRecordingUsername(entry.username)) return 'donor';
     if (specialPeriodActive) return 'period';
     // Keep the original random draw. A past tournament or donor eligibility
     // must not permanently qualify a player for new recordings after it ends.
     return entry.recordingReason === 'random' ? 'random' : null;
-}
-
-function enqueueWTREC(socket, username, reason = 'unknown') {
-    const key = getUsernameKey(username);
-    if (!key || activeRecordings.has(key) || queuedRecordings.has(key) ||
-        Date.now() < (retryNotBefore.get(key) || 0)) {
-        return;
-    }
-    retryNotBefore.delete(key);
-    queuedRecordings.add(key);
-    socket.launchQueue.push({username, reason});
-}
-
-function clearQueuedRecordings(queue = []) {
-    for (const recording of queue) {
-        queuedRecordings.delete(getUsernameKey(recording?.username || recording));
-    }
 }
 
 async function refreshDonorRecordingUsernames() {
@@ -219,68 +209,117 @@ function clamp(value, min, max) {
     return Math.max(min, Math.min(max, value));
 }
 
-await refreshDonorRecordingUsernames();
-setInterval(refreshDonorRecordingUsernames, DONATION_REFRESH_INTERVAL_MS);
+// Keep random enrollment stable while a lobby connection is reestablished.
+if (config.recordAll !== true) {
+    void refreshDonorRecordingUsernames();
+    setInterval(refreshDonorRecordingUsernames, DONATION_REFRESH_INTERVAL_MS).unref();
+}
+let lobbySocket;
+let wakeReconnect;
+async function shutdown() {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    terminateSocket(lobbySocket, 'lobby shutdown');
+    wakeReconnect?.();
+    await Promise.allSettled([...stoppingRecordings.values()].map(stop => stop()));
+    if (process.connected) process.disconnect();
+}
+process.on('SIGTERM', shutdown);
+process.on('SIGINT', shutdown);
 
-while (true) {
-    let lobby = {}, socket, interval;
+while (!shuttingDown) {
+    const lobby = new Map();
+    let socket, interval, scheduled;
+    function reconcile() {
+        scheduled = null;
+        if (shuttingDown || !socket?.loggedIn || socket.readyState !== 1) return;
+        if (config.requireRecorderProtocol && !socket.recorderProtocol) return;
+        const period = isSpecialRecordingPeriod();
+        const now = Date.now();
+        for (const [key, retry] of retryNotBefore) {
+            if (retry.until <= now) retryNotBefore.delete(key);
+        }
+        // watch() is addressed by player name even when several versions are open.
+        // Consider every entry for eligibility, with just one socket per player.
+        const candidates = new Map();
+        for (const entry of lobby.values()) {
+            const key = getUsernameKey(entry.username);
+            const group = candidates.get(key) || {ids: [], username: entry.username, reason: null};
+            group.ids.push(entry.id);
+            group.reason ||= getCurrentRecordingReason(entry, period);
+            candidates.set(key, group);
+        }
+        let launches = 0;
+        for (const [key, group] of candidates) {
+            if (!group.reason || activeRecordings.has(key)) continue;
+            const signature = JSON.stringify(group.ids.sort());
+            if (completedSessions.get(key) === signature || retryNotBefore.get(key)?.id === signature) continue;
+            try {
+                const position = nextVersion.get(key) || 0;
+                const targetId = group.ids[position % group.ids.length];
+                launchWTREC(group.username, group.reason, signature, targetId);
+            } catch (error) {
+                console.error(new Date(), group.username, 'record launch failed', error.message);
+            }
+            if (++launches >= 4) break;
+        }
+    }
+    function reconcileSoon() {
+        if (!scheduled) scheduled = setImmediate(reconcile);
+    }
     try {
         await new Promise((resolve, reject) => {
-            socket = createSocket('lobby', data => {
-                if (data.msg === 'ping') {
-                    socket.pong();
-                } else if (data.msg === 'lobby_entry') {
-                    const entry = {...lobby[data.id], ...data};
-                    if (!lobby[data.id]) entry.recordingReason = getRecordingReason(entry);
-                    lobby[data.id] = entry;
+            socket = lobbySocket = createSocket('lobby', data => {
+                if (data.msg === 'ping') socket.pong();
+                else if (data.msg === 'lobby_entry') {
+                    const entry = {...lobby.get(data.id), ...data};
+                    const id = entry.id;
+                    const previous = sessionDecisions.get(id);
+                    if (!previous || previous.username !== entry.username) {
+                        sessionDecisions.set(id, {username: entry.username, reason: getRecordingReason(entry)});
+                    }
+                    entry.recordingReason = sessionDecisions.get(id).reason;
+                    lobby.set(id, entry);
+                    reconcileSoon();
                 } else if (data.msg === 'lobby_remove') {
-                    const key = getUsernameKey(lobby[data.id]?.username);
-                    delete lobby[data.id];
-                    retryNotBefore.delete(key);
+                    const removed = lobby.get(data.id);
+                    if (removed) {
+                        const key = getUsernameKey(removed.username);
+                        completedSessions.delete(key);
+                        nextVersion.delete(key);
+                    }
+                    lobby.delete(data.id);
+                    sessionDecisions.delete(data.id);
+                    reconcileSoon();
                 } else if (data.msg === 'lobby_clear') {
-                    lobby = {};
-                    clearQueuedRecordings(socket.launchQueue);
-                    socket.launchQueue = [];
+                    lobby.clear();
                 } else if (data.msg === 'lobby_complete') {
-                    console.log(new Date(), `lobby received: ${Object.keys(lobby).length} games`);
-                }
+                    for (const id of sessionDecisions.keys()) {
+                        if (!lobby.has(id)) sessionDecisions.delete(id);
+                    }
+                    const online = new Set(Array.from(lobby.values(), entry => getUsernameKey(entry.username)));
+                    for (const key of completedSessions.keys()) {
+                        if (!online.has(key)) completedSessions.delete(key);
+                    }
+                    console.log(new Date(), `lobby received: ${lobby.size} games`);
+                    reconcileSoon();
+                } else if (data.msg === 'login_success') reconcileSoon();
             });
-            socket.launchQueue = [];
             socket.onclose = event => reject(new Error(socket.failureReason || event.reason || 'lobby connection closed'));
             socket.onerror = () => reject(new Error(socket.failureReason || 'lobby connection error'));
-            interval = setInterval(() => {
-                if (socket.readyState !== 1 || !socket.loggedIn) return;
-                const specialPeriodActive = isSpecialRecordingPeriod();
-                for (const [key, retryAt] of retryNotBefore) {
-                    if (Date.now() >= retryAt) retryNotBefore.delete(key);
-                }
-                // Reconcile the current lobby, not just newly added games. A
-                // failed recording must be retried even if its player stays in-game.
-                for (const entry of Object.values(lobby)) {
-                    const reason = getCurrentRecordingReason(entry, specialPeriodActive);
-                    if (reason) enqueueWTREC(socket, entry.username, reason);
-                }
-                const recording = socket.launchQueue.shift();
-                if (!recording) return;
-                const key = getUsernameKey(recording.username);
-                queuedRecordings.delete(key);
-                const entry = Object.values(lobby).find(entry => getUsernameKey(entry.username) === key);
-                const reason = entry && getCurrentRecordingReason(entry, specialPeriodActive);
-                if (!reason) return;
-                try {
-                    launchWTREC(recording.username, reason);
-                } catch (error) {
-                    console.error(new Date(), recording.username, 'record launch failed', error.message);
-                }
-            }, QUEUE_INTERVAL_MS);
+            interval = setInterval(reconcileSoon, QUEUE_INTERVAL_MS);
         });
     } catch (error) {
-        console.error(new Date(), `lobby reconnect in ${RECONNECT_DELAY_MS}ms: ${error.message || error}`);
+        if (!shuttingDown) console.error(new Date(), `lobby reconnect in ${RECONNECT_DELAY_MS}ms: ${error.message}`);
     } finally {
-        clearQueuedRecordings(socket?.launchQueue);
+        clearImmediate(scheduled);
         clearInterval(interval);
         terminateSocket(socket, 'lobby reconnect');
-        await new Promise(resolve => setTimeout(resolve, RECONNECT_DELAY_MS));
+        if (!shuttingDown) await new Promise(resolve => {
+            const timer = setTimeout(resolve, RECONNECT_DELAY_MS);
+            wakeReconnect = () => { clearTimeout(timer); resolve(); };
+        });
+        wakeReconnect = null;
     }
 }
 
@@ -294,6 +333,10 @@ function createSocket(label, handleMessage) {
             if (data.msg === 'login_success') {
                 clearTimeout(loginTimer);
                 socket.loggedIn = true;
+                socket.recorderProtocol = data.wtrec_protocol === 1;
+                if (label === 'lobby' && config.requireRecorderProtocol && !socket.recorderProtocol) {
+                    console.log(new Date(), 'Waiting for WebTiles recorder protocol before watching');
+                }
                 console.log(new Date(), `[${label}] login succeeded`);
             } else if (data.msg === 'login_fail') {
                 terminateSocket(socket, 'login failed');
@@ -372,7 +415,19 @@ function generateWTRecName() {
     return `${year}-${month}-${day}.${hours}:${minutes}:${seconds}.wtrec`;
 }
 
-async function prepareRecordingResources(socket, username, data, signal) {
+function recordingResources(data) {
+    const key = data.version + ':' + crypto.createHash('sha256').update(data.content).digest('hex');
+    let task = resourceBundles.get(key);
+    if (!task) {
+        task = prepareRecordingResources(data, AbortSignal.timeout(RESOURCE_PREPARATION_TIMEOUT_MS));
+        resourceBundles.set(key, task);
+        task.catch(() => { if (resourceBundles.get(key) === task) resourceBundles.delete(key); });
+        if (resourceBundles.size > 128) resourceBundles.delete(resourceBundles.keys().next().value);
+    }
+    return task;
+}
+
+async function prepareRecordingResources(data, signal) {
     for (let attempt = 1; attempt <= 3; attempt++) {
         signal.throwIfAborted();
         try {
@@ -387,48 +442,56 @@ async function prepareRecordingResources(socket, username, data, signal) {
             const resources = Object.keys(resourceMap);
             const buffers = await Promise.all(Object.values(resourceMap).map(blob => blob.arrayBuffer().then(Buffer.from)));
             const hashes = buffers.map(buffer => crypto.createHash('sha256').update(buffer).digest('hex')).sort();
-            socket.resourceHash = crypto.createHash('sha256').update(JSON.stringify(hashes)).digest('hex');
-            socket.resourcePath = `resources/${socket.resourceHash}.zip`;
-            socket.localPath = `data/${socket.resourcePath}`;
-            socket.wtrecName = generateWTRecName();
-            if (!fs.existsSync(socket.localPath)) {
+            const resourceHash = crypto.createHash('sha256').update(JSON.stringify(hashes)).digest('hex');
+            const resourcePath = `resources/${resourceHash}.zip`;
+            const localPath = `data/${resourcePath}`;
+            if (!fs.existsSync(localPath)) {
                 const zip = new JSZip();
                 resources.forEach((resource, index) => zip.file(resource, buffers[index]));
                 const buffer = await zip.generateAsync({type: 'nodebuffer'});
                 signal.throwIfAborted();
-                fs.writeFileSync(socket.localPath, buffer);
+                const temporary = `${localPath}.${crypto.randomUUID()}.tmp`;
+                await fs.promises.writeFile(temporary, buffer);
+                await fs.promises.rename(temporary, localPath);
             }
             signal.throwIfAborted();
-            console.log(new Date(), username, `record started (${socket.resourceHash})`);
-            return true;
+            return {resourceHash, resourcePath};
         } catch (error) {
-            console.error(new Date(), username, `record start error (${attempt}): ${error.message}`);
+            console.error(new Date(), data.version, `record start error (${attempt}): ${error.message}`);
             if (signal.aborted || attempt === 3) throw error;
         }
     }
 }
 
-function launchWTREC(username, reason = 'unknown') {
+function launchWTREC(username, reason, signature, targetId) {
     const key = getUsernameKey(username);
     if (activeRecordings.has(key)) return;
     activeRecordings.add(key);
 
     let socket, startTimer, finishing = false;
-    const resources = new AbortController();
+    let saving;
     const cleanup = () => {
         activeRecordings.delete(key);
-        retryNotBefore.set(key, Date.now() + RECORDING_RETRY_DELAY_MS);
+        stoppingRecordings.delete(key);
+        retryNotBefore.set(key, {id: signature, until: Date.now() + RECORDING_RETRY_DELAY_MS});
     };
-    const finish = async (endMessage, interrupted = false) => {
-        if (finishing) return;
-        finishing = true;
+    const finish = (endMessage, interrupted = false) => {
+        if (!finishing) {
+            finishing = true;
+            saving = Promise.resolve().then(() => save(endMessage, interrupted));
+        }
+        return saving;
+    };
+    stoppingRecordings.set(key, () => finish(null, true));
+    async function save(endMessage, interrupted) {
         clearTimeout(startTimer);
-        // Preserve a completed resource bundle and the messages already captured.
-        // Incomplete resource downloads must settle before this player can retry.
-        if (interrupted) resources.abort();
         terminateSocket(socket, interrupted ? 'recording interrupted' : 'recording completed');
         try {
-            if (!await socket?.readyPromise) return;
+            const bundle = await socket?.readyPromise;
+            if (!bundle) {
+                if (!socket?.readyPromise && socket?.recorderProtocol) nextVersion.set(key, (nextVersion.get(key) || 0) + 1);
+                return;
+            }
             socket.data.push({
                 ...(endMessage || {msg: 'go_lobby'}),
                 wtrec: {type: 'receive', timing: Date.now() - socket.startTime}
@@ -437,8 +500,8 @@ function launchWTREC(username, reason = 'unknown') {
             fs.mkdirSync(directory, {recursive: true});
             const json = JSON.stringify({
                 version: '0.1',
-                resourceHash: socket.resourceHash,
-                resourcePath: `${config.wtrecPath}/${socket.resourcePath}`,
+                resourceHash: bundle.resourceHash,
+                resourcePath: `${config.wtrecPath}/${bundle.resourcePath}`,
                 type: 'server',
                 ...(interrupted ? {interrupted: true} : {}),
                 data: socket.data
@@ -447,16 +510,26 @@ function launchWTREC(username, reason = 'unknown') {
             zip.file('wtrec.json', json, {compression: 'DEFLATE', compressionOptions: {level: 9}});
             const buffer = await zip.generateAsync({type: 'nodebuffer'});
             const path = `${directory}/${socket.wtrecName}`;
-            fs.writeFileSync(`${path}.tmp`, buffer);
-            fs.renameSync(`${path}.tmp`, path);
+            const temporary = `${path}.${crypto.randomUUID()}.tmp`;
+            await fs.promises.writeFile(temporary, buffer);
+            try {
+                try {
+                    await fs.promises.link(temporary, path);
+                } catch (error) {
+                    if (error.code !== 'EEXIST') throw error;
+                    await fs.promises.link(temporary, path.replace(/\.wtrec$/, `-${crypto.randomUUID()}.wtrec`));
+                }
+            } finally {
+                await fs.promises.unlink(temporary);
+            }
+            if (!interrupted) completedSessions.set(key, signature);
             console.log(new Date(), username, interrupted ? 'partial record saved' : 'record ended');
         } catch (error) {
             console.error(new Date(), username, 'record save error', error.message || error);
         } finally {
-            resources.abort();
             cleanup();
         }
-    };
+    }
 
     try {
         socket = createSocket(`recording:${username}`, data => {
@@ -467,17 +540,20 @@ function launchWTREC(username, reason = 'unknown') {
                 socket.data = [{msg: 'watch', username, wtrec: {type: 'send', timing: 0}}];
                 socket.isRecording = true;
                 socket.startTime = Date.now();
+                socket.wtrecName = generateWTRecName();
                 startTimer = setTimeout(() => terminateSocket(socket, 'recording start timeout'), RECORDING_START_TIMEOUT_MS);
-                socket.watch(username);
+                socket.safe_send(socket.recorderProtocol
+                    ? {msg: 'watch', username, wtrec_lobby_id: targetId}
+                    : {msg: 'watch', username});
             } else if (data.msg === 'game_client' && socket.isRecording) {
                 if (socket.readyPromise) return;
                 clearTimeout(startTimer);
                 socket.data.push({...data, wtrec: {type: 'receive', timing: Date.now() - socket.startTime}});
-                const signal = AbortSignal.any([resources.signal, AbortSignal.timeout(RESOURCE_PREPARATION_TIMEOUT_MS)]);
-                socket.readyPromise = prepareRecordingResources(socket, username, data, signal)
-                    .then(ready => {
+                socket.readyPromise = recordingResources(data)
+                    .then(bundle => {
+                        console.log(new Date(), username, `record started (${bundle.resourceHash})`);
                         if (!finishing && reason === 'donor') socket.chat_msg(DONOR_RECORDING_MESSAGE);
-                        return ready;
+                        return bundle;
                     }).catch(error => {
                         console.error(new Date(), username, 'record preparation failed', error.message);
                         // The promise settles with false, so finalization never waits
@@ -487,7 +563,7 @@ function launchWTREC(username, reason = 'unknown') {
                     });
             } else if (socket.isRecording && data.msg === 'go_lobby') {
                 return finish(data);
-            } else if (socket.isRecording && !['login_cookie', 'html', 'set_game_links'].includes(data.msg)) {
+            } else if (socket.isRecording && typeof data.msg === 'string' && !['login_cookie', 'html', 'set_game_links', 'lobby_entry', 'lobby_complete', 'lobby_clear', 'lobby_remove'].includes(data.msg)) {
                 socket.data.push({...data, wtrec: {type: 'receive', timing: Date.now() - socket.startTime}});
             }
         });
@@ -501,7 +577,6 @@ function launchWTREC(username, reason = 'unknown') {
         };
     } catch (error) {
         clearTimeout(startTimer);
-        resources.abort();
         cleanup();
         throw error;
     }
@@ -524,20 +599,8 @@ function extend(socket) {
         socket.safe_send({msg: 'login', username, password});
     }
 
-    socket.play = function (game_id) {
-        socket.safe_send({msg: 'play', game_id});
-    }
-
-    socket.key = function (keycode) {
-        socket.safe_send({msg: 'key', keycode});
-    }
-
     socket.chat_msg = function (text) {
         socket.safe_send({msg: 'chat_msg', text});
-    }
-
-    socket.watch = function (username) {
-        socket.safe_send({msg: 'watch', username});
     }
 
     socket.pong = function () {

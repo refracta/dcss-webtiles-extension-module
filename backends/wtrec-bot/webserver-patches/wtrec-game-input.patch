@@ -1,0 +1,167 @@
+--- webtiles/process_handler.py
++++ webtiles/process_handler.py
+@@ -133,6 +133,10 @@
+         self.lock_basename = self.formatted_time + ".ttyrec"
+ 
+         self.end_callback = None
++        self._wtrec_receivers = set()
++        self._wtrec_mode = None
++        self._wtrec_sequence = 0
++        self._wtrec_allowed = True
+         self._receivers = set()
+         self.last_activity_time = time.time()
+         self.idle_checker = PeriodicCallback(self.check_idle, 10000)
+@@ -194,6 +198,14 @@
+         return re.search(r'"spect_only" *: *true', tocheck)
+ 
+     def handle_process_message(self, msg, send): # type: (str, bool) -> None
++        if '"input_mode"' in msg[:40]:
++            # Only game-generated mode messages open the command/target input path.
++            try:
++                event = json_decode(msg)
++                if event.get("msg") == "input_mode":
++                    self._wtrec_mode = event.get("mode")
++            except (ValueError, AttributeError):
++                self._wtrec_mode = None
+         # special handling for map messages on a new spectator: these can be
+         # massive, and the deflate time adds up, so only send it to new
+         # spectators. This is all a bit heuristic, and probably could use
+@@ -268,6 +280,10 @@
+             self.show_block_list(source)
+         elif command == "/help":
+             self.chat_command_help(source)
++        elif command == "/wtrec-keys" and source_ws.process is self:
++            if remainder.lower() in ("on", "off"):
++                self._wtrec_allowed = remainder.lower() == "on"
++            self._wtrec_notify(source_ws)
+         elif command == "/hide":
+             self.hide_chat(source_ws, remainder.strip())
+         elif command == "/kick":
+@@ -579,15 +595,78 @@
+             self._send_client(watcher)
+             if watcher.watched_game == self:
+                 watcher.send_json_options(self.game_params.id, self.username)
++        recording_before = bool(self._wtrec_receivers)
++        account = (watcher.username or "").lower()
++        if watcher.watched_game is self and account in ("wtrec", "wtrec_v2"):
++            self._wtrec_receivers.add(watcher)
++            if account == "wtrec_v2":
++                watcher.chat_hidden = True
+         self._receivers.add(watcher)
+         self.update_watcher_description()
++        if self._wtrec_receivers and (not recording_before or watcher.process is self):
++            self._wtrec_notify(self.get_primary_receiver())
+ 
+     def remove_watcher(self, watcher):
+         # if both users quit around the same time, this can get out of sync;
+         # don't crash in that case
+         if watcher in self._receivers:
++            was_recorder = watcher in self._wtrec_receivers
++            self._wtrec_receivers.discard(watcher)
+             self._receivers.remove(watcher)
+             self.update_watcher_description()
++            if was_recorder and not self._wtrec_receivers:
++                self._wtrec_notify(self.get_primary_receiver())
++
++    def _wtrec_notify(self, player):
++        if not player:
++            return
++        active = self._wtrec_allowed and bool(self._wtrec_receivers)
++        player.send_message("wtrec_status", active=active)
++        text = ("WTREC is recording gameplay commands for replay. /wtrec-keys off disables command recording."
++                if active else "WTREC gameplay command recording is off.")
++        self.handle_notification(player.username, text)
++
++    def _wtrec_input(self, obj):
++        if not self._wtrec_receivers or not self._wtrec_allowed or self._wtrec_mode not in (1, 2, 3, 4):
++            return
++        kind = obj.get("msg")
++        if kind == "click_cell":
++            x, y, button = (obj.get(field) for field in ("x", "y", "button"))
++            if type(x) is not int or type(y) is not int or type(button) is not int or button not in (1, 2, 3):
++                return
++            label = "Click (%d, %d)" % (x, y)
++            action = dict(x=x, y=y, button=button)
++        elif kind in ("key", "input"):
++            code = obj.get("keycode") if kind == "key" else None
++            if kind == "input":
++                text = obj.get("text", "")
++                codes = obj.get("data", [])
++                if type(text) is not str or not isinstance(codes, list):
++                    return
++                if len(text) == 1 and not codes:
++                    code = ord(text)
++                elif not text and len(codes) == 1:
++                    code = codes[0]
++            if type(code) is not int:
++                return
++            label = {9: "Tab", 13: "Enter", 27: "Esc", 32: "Space", -254: "Up", -253: "Down",
++                     -252: "Left", -251: "Right", -249: "Home", -248: "End", -246: "PageUp",
++                     -245: "PageDown"}.get(code)
++            if label is None:
++                if not 33 <= code <= 126 or chr(code) not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.,<>@+*'!?:()[]^~%=":
++                    return
++                label = chr(code)
++            action = dict(keycode=code)
++        else:
++            return
++        self._wtrec_sequence += 1
++        event = dict(key=label, action=kind, mode=self._wtrec_mode, seq=self._wtrec_sequence, **action)
++        player = self.get_primary_receiver()
++        for receiver in list(self._wtrec_receivers) + ([player] if player else []):
++            try:
++                receiver.send_message("wtrec_input", **event)
++            except Exception:
++                self.logger.warning("WTREC command delivery failed", exc_info=True)
+ 
+     def watcher_count(self):
+         return len([w for w in self._receivers if w.watched_game and not w.chat_hidden])
+@@ -1075,6 +1154,7 @@
+             data += obj.get("text", "")
+ 
+             self.process.write_input(utf8(data))
++            self._wtrec_input(obj)
+ 
+         elif obj["msg"] == "force_terminate":
+             self._do_force_terminate(obj["answer"])
+@@ -1084,6 +1164,8 @@
+ 
+         elif self.conn and self.conn.open:
+             self.conn.send_message(utf8(msg))
++            if obj["msg"] in ("key", "click_cell"):
++                self._wtrec_input(obj)
+ 
+     def handle_chat_message(self, username, text): # type: (str, str) -> None
+         super(CrawlProcessHandler, self).handle_chat_message(username, text)
+--- webtiles/ws_handler.py
++++ webtiles/ws_handler.py
+@@ -923,8 +923,9 @@
+                 self.close()
+                 return
+ 
+-            self.queue_message("login_success", username=username,
+-                               admin=self.is_admin())
++            recorder = username.lower() in ("wtrec", "wtrec_v2")
++            self.queue_message("login_success", username=username, admin=self.is_admin(),
++                               **({"wtrec_protocol": 1} if recorder else {}))
+             if self.account_restricted():
+                 self.queue_message("set_account_hold")
+             if self.watched_game:
+@@ -1040,7 +1041,7 @@
+ 
+         checkoutput.check_output(call, do_send)
+ 
+-    def watch(self, username):
++    def watch(self, username, wtrec_lobby_id=None):
+         if self.is_running():
+             self.process.stop()
+ 
+@@ -1061,6 +1062,8 @@
+         from webtiles.process_handler import processes
+         procs = [process for process in list(processes.values())
+                  if process.username.lower() == username.lower()]
++        if wtrec_lobby_id is not None and (self.username or "").lower() in ("wtrec", "wtrec_v2"):
++            procs = [process for process in procs if process.id == wtrec_lobby_id]
+         if len(procs) >= 1:
+             process = procs[0]
+             # has the spectatee blocked this user?

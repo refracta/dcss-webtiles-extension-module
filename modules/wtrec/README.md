@@ -25,3 +25,7 @@ Arguments
 ## Storage and quota
 - Storage: Browser IndexedDB (`dwem-wtrec` / object store `sessions`).
 - `/wtrec list` shows total quota, used, and free space at the end.
+
+Recordings containing server-relayed game commands show the last player input in the
+replay controls, including after seeking. Archives from wtrec-v2.nemelex.cards can
+also be opened with the CNC lobby's `wtrec_url` parameter.

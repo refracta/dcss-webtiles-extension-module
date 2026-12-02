@@ -176,6 +176,16 @@ export default class WTRec {
             .reduce((a, e) => ({...a, ...e}));
 
         const {data} = wtrec;
+        const keyEvents = [];
+        function keyAt(frame) {
+            let low = 0, high = keyEvents.length;
+            while (low < high) {
+                const mid = Math.floor((low + high) / 2);
+                if (keyEvents[mid] <= frame) low = mid + 1;
+                else high = mid;
+            }
+            return low ? data[keyEvents[low - 1]].key : '—';
+        }
 
         // Build message indices for fast lookups
         const messageIndex = {
@@ -195,6 +205,7 @@ export default class WTRec {
 
         // Index all messages by type
         data.forEach((msg, idx) => {
+            if (msg.msg === 'wtrec_input' && typeof msg.key === 'string') keyEvents.push(idx);
             if (msg.msg && messageIndex[msg.msg] !== undefined) {
                 messageIndex[msg.msg].push(idx);
             }
@@ -313,7 +324,7 @@ export default class WTRec {
 
             // Helper function to safely apply a message
             const safeApplyMessage = (msg) => {
-                if (!msg || !msg.msg) return;
+                if (!msg || !msg.msg || msg.msg === 'wtrec_input' || msg.msg === 'wtrec_status') return;
 
                 try {
                     // Filter out problematic messages
@@ -614,6 +625,8 @@ export default class WTRec {
 
         const currentMsgDisplay = document.createElement('div');
         currentMsgDisplay.style.marginBottom = '2px';
+        const keyDisplay = document.createElement('div');
+        keyDisplay.hidden = keyEvents.length === 0;
         const currentIndexDisplay = document.createElement('div');
         currentIndexDisplay.style.marginBottom = '2px';
         const totalLengthDisplay = document.createElement('div');
@@ -631,6 +644,7 @@ export default class WTRec {
         let updateCursor;
 
         const updateUI = (originalSleep, adjustedSleep) => {
+            if (keyEvents.length) keyDisplay.textContent = `Player input: ${keyAt(currentIndex)}`;
             currentMsgDisplay.textContent = `Current msg: ${data[currentIndex].msg}`;
             currentIndexDisplay.textContent = `Current index: ${currentIndex}`;
             totalLengthDisplay.textContent = `Total length: ${data.length}`;
@@ -645,6 +659,7 @@ export default class WTRec {
 
         updateUI(0, 0);
 
+        statusSection.appendChild(keyDisplay);
         statusSection.appendChild(currentMsgDisplay);
         statusSection.appendChild(currentIndexDisplay);
         statusSection.appendChild(totalLengthDisplay);
@@ -1650,7 +1665,7 @@ export default class WTRec {
                 const next = data[nextIndex];
 
                 try {
-                    if (current.wtrec.type === 'receive') {
+                    if (current.wtrec.type === 'receive' && !['wtrec_input', 'wtrec_status'].includes(current.msg)) {
                         if (current.msg === 'game_client') {
                             this.safeMode = false;
                             for (let j = currentIndex + 1; j < data.length; j++) {
@@ -1781,6 +1796,26 @@ export default class WTRec {
         // Recording via RCManager (record_wtrec = true)
         const {RCManager, CommandManager} = DWEM.Modules;
 
+        let liveKeys;
+        IOHook.handle_message.before.addHandler('wtrec-game-input', data => {
+            if (['go_lobby', 'game_ended', 'watching_started'].includes(data.msg) ||
+                (data.msg === 'wtrec_status' && !data.active)) {
+                liveKeys?.remove();
+                liveKeys = null;
+            }
+            if (data.msg === 'wtrec_status' && data.active && !liveKeys) {
+                liveKeys = document.createElement('div');
+                liveKeys.id = 'wtrec-game-input';
+                liveKeys.style.cssText = 'position:fixed;bottom:4px;left:4px;z-index:990;pointer-events:none;background:#161616;color:#eee;padding:2px 6px;font:12px monospace';
+                liveKeys.textContent = 'WTREC · recording game commands';
+                document.body.appendChild(liveKeys);
+            }
+            if (data.msg === 'wtrec_input' && liveKeys && typeof data.key === 'string') {
+                liveKeys.textContent = `WTREC · ${data.key}`;
+            }
+            // These are recorder metadata, not messages for the Crawl client.
+        }, 1000);
+
         // Internal recording state
         this._rec = {
             enabled: false,
@@ -1827,11 +1862,11 @@ export default class WTRec {
                     this._rec.name = this.generateSessionName(this._rec.username, this._rec.createdAt || Date.now());
                 }
             }
-            if (this._rec.startTime && data && !skipSend.has(data.msg)) {
+            if (this._rec.startTime && data && !skipSend.has(msg)) {
                 const currentTime = new Date().getTime();
                 const timing = currentTime - this._rec.startTime;
                 const clone = {...JSON.parse(JSON.stringify(data))};
-                this._rec.data.push({...clone, wtrec: {type: 'send', timing}});
+                this._rec.data.push({...clone, msg, wtrec: {type: 'send', timing}});
             }
         });
 
@@ -1925,6 +1960,9 @@ export default class WTRec {
                 })();
             }
         }, 999);
+
+        IOHook.handle_message.before.addHandler('wtrec-metadata', data =>
+            data.msg === 'wtrec_input' || data.msg === 'wtrec_status', -1000);
 
         // RCManager wiring: enable/disable by rc option
         RCManager?.addHandlers?.('WTRec', {
@@ -2078,8 +2116,11 @@ export default class WTRec {
 
         const params = new URLSearchParams(location.search);
         let wtrecUrl = params.get('wtrec_url');
-        if(!wtrecUrl?.startsWith('https://wtrec.nemelex.cards')) {
-            wtrecUrl = false;
+        try {
+            const url = new URL(wtrecUrl);
+            if (!['https://wtrec.nemelex.cards', 'https://wtrec-v2.nemelex.cards'].includes(url.origin)) wtrecUrl = null;
+        } catch {
+            wtrecUrl = null;
         }
         if (wtrecUrl) {
             const wtrecTime = parseInt(params.get('wtrec_time') || '0', 10);
