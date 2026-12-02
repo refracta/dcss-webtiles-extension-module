@@ -1796,26 +1796,6 @@ export default class WTRec {
         // Recording via RCManager (record_wtrec = true)
         const {RCManager, CommandManager} = DWEM.Modules;
 
-        let liveKeys;
-        IOHook.handle_message.before.addHandler('wtrec-game-input', data => {
-            if (['go_lobby', 'game_ended', 'watching_started'].includes(data.msg) ||
-                (data.msg === 'wtrec_status' && !data.active)) {
-                liveKeys?.remove();
-                liveKeys = null;
-            }
-            if (data.msg === 'wtrec_status' && data.active && !liveKeys) {
-                liveKeys = document.createElement('div');
-                liveKeys.id = 'wtrec-game-input';
-                liveKeys.style.cssText = 'position:fixed;bottom:4px;left:4px;z-index:990;pointer-events:none;background:#161616;color:#eee;padding:2px 6px;font:12px monospace';
-                liveKeys.textContent = 'WTREC · recording game commands';
-                document.body.appendChild(liveKeys);
-            }
-            if (data.msg === 'wtrec_input' && liveKeys && typeof data.key === 'string') {
-                liveKeys.textContent = `WTREC · ${data.key}`;
-            }
-            // These are recorder metadata, not messages for the Crawl client.
-        }, 1000);
-
         // Internal recording state
         this._rec = {
             enabled: false,

@@ -72,10 +72,8 @@ WebSocket ping/pong before the receive timeout expires.
 
 CNC's optional `webserver-patches/wtrec-game-input.patch` adds authenticated
 session selection and command metadata for the two recorder accounts. Install
-it in the site's WebTiles patch directory. The player receives a recording
-notice and can use `/wtrec-keys off` or `/wtrec-keys on` for the current game
-session. Only single gameplay commands and game cell clicks in command/target
-mode are relayed. Login, chat, prompts, and pasted text are excluded. v2 is
-omitted from spectator counts. Set `requireRecorderProtocol: true` on v2 so
-it waits for the updated server before watching. No historical inputs can be
-recovered from spectator-only archives.
+it in the site's WebTiles patch directory. The relay handles single gameplay
+commands and game cell clicks in command and targeting modes. Login, chat,
+prompts, and pasted text are excluded. v2 is omitted from spectator counts.
+Set `requireRecorderProtocol: true` on v2 so it waits for the updated server
+before watching. No historical inputs can be recovered from spectator-only archives.
