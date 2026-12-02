@@ -267,3 +267,20 @@ test('v2 stays out of the roster on older servers and selects an advertised sess
     await patched.waitFor(() => patched.watches.length === 1);
     assert.equal(patched.watches[0].targetId, 1);
 });
+
+test('a rolling handover leaves the existing player with the previous worker until released', async t => {
+    const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'wtrec-handover-'));
+    t.after(() => fs.rm(directory, {recursive: true, force: true}));
+    const marker = path.join(directory, 'player');
+    await fs.writeFile(marker, '');
+    const s = await fixture(t, {
+        config: {recordAll: true, handoverDirectory: directory, socketLoginTimeoutMs: 2000,
+            socketConnectTimeoutMs: 2000, recordingStartTimeoutMs: 2000, socketIdleTimeoutMs: 3000},
+        lobbyEntries: [{id: 1, username: 'Player'}, {id: 2, username: 'Player'}, {id: 3, username: 'Other'}]
+    });
+    await s.waitFor(() => s.watches.length > 0);
+    assert.deepEqual(s.watches.map(w => w.watchedUsername), ['Other']);
+    await fs.unlink(marker);
+    await s.waitFor(() => s.watches.length === 2);
+    assert.deepEqual(s.watches.map(w => w.watchedUsername), ['Other', 'Player']);
+});

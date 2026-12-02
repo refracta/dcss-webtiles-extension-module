@@ -10,6 +10,7 @@ import {terminateSocket} from "./socket-watchdog.js";
 fs.mkdirSync('data/resources', {recursive: true});
 fs.mkdirSync('data/wtrec', {recursive: true});
 const config = JSON.parse(fs.readFileSync('config.json', 'utf8'));
+if (config.handoverDirectory) fs.accessSync(config.handoverDirectory, fs.constants.R_OK | fs.constants.X_OK);
 const activeRecordings = new Set();
 const resourceBundles = new Map();
 const stoppingRecordings = new Map();
@@ -253,6 +254,8 @@ while (!shuttingDown) {
         let launches = 0;
         for (const [key, group] of candidates) {
             if (!group.reason || activeRecordings.has(key)) continue;
+            // During a rolling deployment, the previous worker owns these players until it saves.
+            if (config.handoverDirectory && fs.existsSync(`${config.handoverDirectory}/${key}`)) continue;
             const signature = JSON.stringify(group.ids.sort());
             if (completedSessions.get(key) === signature || retryNotBefore.get(key)?.id === signature) continue;
             try {

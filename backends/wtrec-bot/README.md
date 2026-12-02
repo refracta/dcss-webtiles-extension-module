@@ -63,6 +63,9 @@ It watches one session per player when the server lists multiple versions. Recor
 starts on lobby changes, with a periodic reconciliation for retries. Resource bundles
 are shared between concurrent sessions. SIGTERM flushes active segments as interrupted
 recordings. A completed session is not watched again while its lobby IDs stay unchanged.
+For a rolling handover, set `handoverDirectory` to a private directory. Create an
+empty file named after each player the previous worker is finishing (lowercase).
+Remove the file after the previous recording is saved to release that player.
 
 CNC's optional `webserver-patches/wtrec-game-input.patch` adds authenticated
 session selection and command metadata for the two recorder accounts. Install
