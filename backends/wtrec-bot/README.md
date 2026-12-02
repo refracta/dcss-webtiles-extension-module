@@ -66,6 +66,9 @@ recordings. A completed session is not watched again while its lobby IDs stay un
 For a rolling handover, set `handoverDirectory` to a private directory. Create an
 empty file named after each player the previous worker is finishing (lowercase).
 Remove the file after the previous recording is saved to release that player.
+Set `selectionStateFile` to a private writable path to preserve per-game sampling
+decisions across graceful worker replacements. Quiet games are checked using
+WebSocket ping/pong before the receive timeout expires.
 
 CNC's optional `webserver-patches/wtrec-game-input.patch` adds authenticated
 session selection and command metadata for the two recorder accounts. Install

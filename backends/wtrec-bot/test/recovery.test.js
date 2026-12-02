@@ -44,6 +44,7 @@ async function fixture(t, options = {}) {
     };
     wsServer.on('request', request => {
         const connection = request.accept('no-compression');
+        connection.on('ping', cancel => { if (connection.muted) cancel(); });
         state.connections.push(connection);
         connection.on('message', message => {
             const data = JSON.parse(message.utf8Data);
@@ -102,12 +103,15 @@ async function fixture(t, options = {}) {
         await changed;
     };
     for (const stream of [child.stdout, child.stderr]) stream.on('data', chunk => { state.logs += chunk; });
-    t.after(async () => {
+    state.stop = async () => {
         if (child.exitCode === null && child.signalCode === null) {
             const exited = once(child, 'exit');
             child.kill('SIGTERM');
             await exited;
         }
+    };
+    t.after(async () => {
+        await state.stop();
         clearInterval(heartbeat);
         wsServer.shutDown();
         for (const socket of transportSockets) socket.destroy();
@@ -283,4 +287,19 @@ test('a rolling handover leaves the existing player with the previous worker unt
     await fs.unlink(marker);
     await s.waitFor(() => s.watches.length === 2);
     assert.deepEqual(s.watches.map(w => w.watchedUsername), ['Other', 'Player']);
+});
+
+test('graceful replacement resumes the same sampled game and rechecks reused lobby IDs', async t => {
+    const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'wtrec-roll-'));
+    t.after(() => fs.rm(directory, {recursive: true, force: true}));
+    const config = {selectionStateFile: path.join(directory, 'selections.json'), socketLoginTimeoutMs: 2000,
+        socketConnectTimeoutMs: 2000, recordingStartTimeoutMs: 2000, socketIdleTimeoutMs: 3000};
+    const first = await fixture(t, {now: '2026-01-10T00:00:00Z', config: {...config, randomRecordingRate: 1},
+        lobbyEntries: [{id: 1, username: 'Player'}, {id: 2, username: 'Former'}]});
+    await first.waitFor(() => first.watches.length === 2);
+    await first.stop();
+    const next = await fixture(t, {now: '2026-01-10T00:00:00Z', config: {...config, randomRecordingRate: 0},
+        lobbyEntries: [{id: 1, username: 'Player'}, {id: 2, username: 'NewName'}, {id: 3, username: 'NewGame'}]});
+    await next.waitFor(() => next.watches.length > 0);
+    assert.deepEqual(next.watches.map(w => w.watchedUsername), ['Player']);
 });

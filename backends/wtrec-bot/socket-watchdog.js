@@ -17,8 +17,11 @@ export function watchSocket(socket, {
     idleTimeoutMs = 90_000,
     label = 'websocket'
 } = {}) {
-    let timer;
-    const stop = () => clearTimeout(timer);
+    let timer, probe;
+    const stop = () => {
+        clearTimeout(timer);
+        clearTimeout(probe);
+    };
     const arm = (phase, timeoutMs) => {
         stop();
         timer = setTimeout(() => {
@@ -29,9 +32,23 @@ export function watchSocket(socket, {
         timer.unref();
     };
     const received = () => {
-        if (socket.readyState === 1) arm('receive', idleTimeoutMs);
+        if (socket.readyState !== 1) return;
+        arm('receive', idleTimeoutMs);
+        // An idle game may have no application traffic until WebTiles' ten-minute heartbeat.
+        probe = setTimeout(() => {
+            if (socket.readyState !== 1) return;
+            try {
+                socket._connection.ping('wtrec');
+            } catch {
+                terminateSocket(socket, 'websocket ping failed');
+            }
+        }, Math.max(1, Math.floor(idleTimeoutMs / 2)));
+        probe.unref();
     };
-    socket.addEventListener('open', received);
+    socket.addEventListener('open', () => {
+        socket._connection.on('pong', received);
+        received();
+    });
     socket.addEventListener('message', received);
     socket.addEventListener('close', stop);
     socket.addEventListener('error', stop);

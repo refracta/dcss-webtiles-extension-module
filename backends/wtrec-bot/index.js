@@ -14,7 +14,7 @@ if (config.handoverDirectory) fs.accessSync(config.handoverDirectory, fs.constan
 const activeRecordings = new Set();
 const resourceBundles = new Map();
 const stoppingRecordings = new Map();
-const sessionDecisions = new Map();
+const sessionDecisions = restoreSessionDecisions();
 const completedSessions = new Map();
 const nextVersion = new Map();
 let shuttingDown = false;
@@ -28,6 +28,36 @@ const RESOURCE_PREPARATION_TIMEOUT_MS = timeoutSetting('resourcePreparationTimeo
 const RECONNECT_DELAY_MS = timeoutSetting('reconnectDelayMs', 10_000);
 const RECORDING_RETRY_DELAY_MS = timeoutSetting('recordingRetryDelayMs', 10_000);
 const QUEUE_INTERVAL_MS = timeoutSetting('queueIntervalMs', 1_000);
+
+// Keep the sampling decision when a supervisor replaces the bot during a live game.
+// WebTiles can reuse lobby IDs after a server restart, so accept only recent handovers.
+function restoreSessionDecisions() {
+    if (!config.selectionStateFile) return new Map();
+    try {
+        const snapshot = JSON.parse(fs.readFileSync(config.selectionStateFile, 'utf8'));
+        const age = Date.now() - snapshot.savedAt;
+        if (age >= 0 && age <= 10 * 60_000) return new Map(snapshot.entries);
+    } catch (error) {
+        if (error.code !== 'ENOENT') console.error('Unable to read recording selections:', error.message);
+    }
+    return new Map();
+}
+
+function saveSessionDecisions() {
+    if (!config.selectionStateFile) return;
+    const temporary = `${config.selectionStateFile}.${crypto.randomUUID()}.tmp`;
+    try {
+        fs.writeFileSync(temporary, JSON.stringify({savedAt: Date.now(), entries: [...sessionDecisions]}), {mode: 0o600});
+        fs.renameSync(temporary, config.selectionStateFile);
+    } catch (error) {
+        console.error('Unable to save recording selections:', error.message);
+        try {
+            fs.rmSync(temporary, {force: true});
+        } catch (cleanupError) {
+            console.error('Unable to remove recording selection temporary file:', cleanupError.message);
+        }
+    }
+}
 
 function timeoutSetting(name, fallback) {
     const value = Number(config[name]);
@@ -221,6 +251,7 @@ let wakeReconnect;
 async function shutdown() {
     if (shuttingDown) return;
     shuttingDown = true;
+    saveSessionDecisions();
     terminateSocket(lobbySocket, 'lobby shutdown');
     wakeReconnect?.();
     await Promise.allSettled([...stoppingRecordings.values()].map(stop => stop()));

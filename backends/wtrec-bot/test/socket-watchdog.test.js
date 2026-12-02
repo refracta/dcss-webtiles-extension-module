@@ -43,7 +43,7 @@ test('an upgrade that never completes is aborted and releases its TCP connection
 
 test('silent open sockets are terminated without waiting for a close handshake', {timeout: 4000}, async t => {
     const s = await server(t);
-    s.wsServer.on('request', request => request.accept('no-compression'));
+    s.wsServer.on('request', request => request.accept('no-compression').on('ping', cancel => cancel()));
     const socket = WebsocketFactory.create(s.url, {connectTimeoutMs: 1000, idleTimeoutMs: 150});
     await closed(socket);
     assert.match(socket.failureReason, /receive timeout/);
@@ -77,4 +77,17 @@ test('rejected message handlers close the socket instead of escaping as unhandle
     });
     await closed(socket);
     assert.equal(socket.failureReason, 'message handler failed');
+});
+
+test('a quiet game can stay attached through repeated WebSocket pong replies', {timeout: 4000}, async t => {
+    const s = await server(t);
+    let probes = 0;
+    s.wsServer.on('request', request => request.accept('no-compression').on('ping', () => probes++));
+    const socket = WebsocketFactory.create(s.url, {connectTimeoutMs: 1000, idleTimeoutMs: 220});
+    await new Promise(resolve => setTimeout(resolve, 680));
+    assert.ok(probes >= 2);
+    assert.equal(socket.readyState, 1);
+    const done = closed(socket);
+    socket.close();
+    await done;
 });
