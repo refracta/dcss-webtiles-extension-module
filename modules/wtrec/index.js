@@ -1,5 +1,8 @@
 import JSZip from 'https://cdn.skypack.dev/jszip@3.10.1';
 
+import {createReplayClient, fetchRecordingBlob, readRecording} from './replay-client.js';
+import {ReplayTimeline} from './replay-timeline.js';
+
 export default class WTRec {
     static name = 'WTRec'
     static version = '0.1'
@@ -122,60 +125,40 @@ export default class WTRec {
     }
 
     async playWTRec(file, opts = {}) {
-        const {IOHook} = DWEM.Modules;
+        const request = this.playRequest = Symbol();
         const {startTime = 0, autoplay = true, speed = 10} = opts;
-        await new Promise(resolve => {
-            require(['jquery', 'jquery-ui'], resolve);
-        })
-        const sleep = async (ms) => new Promise(resolve => setTimeout(resolve, ms));
+        const [{data, assets}] = await Promise.all([
+            readRecording(JSZip, file),
+            new Promise((resolve, reject) => require(['jquery', 'jquery-ui'], resolve, reject))
+        ]);
+        if (request !== this.playRequest) return;
+        await this.closeReplay?.();
+        if (request !== this.playRequest) return;
 
-        // State message classification
-        const stateMessageTypes = {
-            critical: ['player', 'map', 'ui_state', 'options', 'game_state'],
-            menu: ['menu', 'close_menu', 'close_all_menus', 'update_menu', 'update_menu_items'],
-            display: ['cursor', 'minimap_data', 'layout', 'view_data'],
-            inventory: ['inv', 'equip', 'item_def', 'update_inv'],
-            messages: ['msgs', 'text']
-        };
-
-        const isStateMessage = (msg) => {
-            if (!msg || !msg.msg) return false;
-            return Object.values(stateMessageTypes).flat().includes(msg.msg);
-        };
-
-        const isCriticalStateMessage = (msg) => {
-            return stateMessageTypes.critical.includes(msg.msg);
-        };
-
+        const client = createReplayClient(message => {
+            this.dispatchingReplay = true;
+            try {
+                DWEM.Modules.IOHook.handle_message(message);
+            } finally {
+                this.dispatchingReplay = false;
+            }
+        }, assets);
+        const listeners = new AbortController();
         let currentIndex = 0;
-        let currentSpeed = speed;
-        let isPlaying = autoplay;
         let stepSize = 100;
-        let abortSleep = false;
-        let manualStep = false;
-        let reachedLobby = false;
+        const timeline = new ReplayTimeline(data, {
+            ...client,
+            render: (index, delay, adjusted) => {
+                currentIndex = index;
+                updateUI(delay, adjusted);
+                updatePlayButton();
+            },
+            setSeeking: (busy, index, target) => {
+                seekStatus.hidden = !busy;
+                if (busy) seekStatus.textContent = `Seeking… ${Math.max(0, index)} / ${target}`;
+            }
+        }, {autoplay, speed: Number.isFinite(speed) && speed > 0 ? speed : 10});
 
-        let zip = new JSZip();
-        zip = await zip.loadAsync(file);
-        const wtrec = JSON.parse(await zip.files['wtrec.json'].async('string'));
-
-        let files = Object.values(zip.files);
-
-        if (files.length === 1 && wtrec.type === 'server') {
-            const resource = await fetch(wtrec.resourcePath).then(r => r.blob());
-            zip = new JSZip();
-            zip = await zip.loadAsync(resource);
-            files = Object.values(zip.files).filter(file => !file.dir);
-        } else {
-            files = files.filter(file => !file.dir && file.name !== 'wtrec.json');
-        }
-
-        const blobs = await Promise.all(files.map(file => file.async('blob')));
-        const blobURLs = blobs.map(blob => URL.createObjectURL(blob));
-        const fileMap = files.map((file, index) => ({[file.name]: blobURLs[index]}))
-            .reduce((a, e) => ({...a, ...e}));
-
-        const {data} = wtrec;
         const keyEvents = [];
         function keyAt(frame) {
             let low = 0, high = keyEvents.length;
@@ -187,400 +170,35 @@ export default class WTRec {
             return low ? data[keyEvents[low - 1]].key : '—';
         }
 
-        // Build message indices for fast lookups
-        const messageIndex = {
-            player: [],
-            map: [],
-            menu: [],
-            close_menu: [],
-            close_all_menus: [],
-            update_menu: [],
-            ui_state: [],
-            cursor: [],
-            minimap_data: [],
-            inv: [],
-            msgs: [],
-            options: []
-        };
-
-        // Index all messages by type
-        data.forEach((msg, idx) => {
-            if (msg.msg === 'wtrec_input' && typeof msg.key === 'string') keyEvents.push(idx);
-            if (msg.msg && messageIndex[msg.msg] !== undefined) {
-                messageIndex[msg.msg].push(idx);
-            }
-        });
-
-        // Helper to find last message of type before index
-        const findLastBefore = (indices, targetIdx) => {
-            for (let i = indices.length - 1; i >= 0; i--) {
-                if (indices[i] < targetIdx) {
-                    return indices[i];
-                }
-            }
-            return -1;
-        };
-
-        // Create state checkpoints for efficient seeking
-        const stateCheckpoints = new Map();
-        const checkpointInterval = 1000; // Every 1000 messages
-
-        // Build checkpoints during initial scan
-        for (let i = 0; i < data.length; i += checkpointInterval) {
-            const checkpoint = {
-                index: i,
-                lastPlayer: findLastBefore(messageIndex.player, i + 1),
-                lastMap: findLastBefore(messageIndex.map, i + 1),
-                lastUiState: findLastBefore(messageIndex.ui_state, i + 1),
-                lastOptions: findLastBefore(messageIndex.options, i + 1),
-                lastInv: findLastBefore(messageIndex.inv, i + 1),
-                lastMinimap: findLastBefore(messageIndex.minimap_data, i + 1),
-                lastCursor: findLastBefore(messageIndex.cursor, i + 1),
-                activeMenus: [] // Will track open menus at this point
-            };
-
-            // Track menu state up to this checkpoint
-            let menuStack = [];
-            for (let j = 0; j <= i && j < data.length; j++) {
-                const msg = data[j];
-                if (msg.msg === 'menu') {
-                    menuStack.push(j);
-                } else if (msg.msg === 'close_menu' && menuStack.length > 0) {
-                    menuStack.pop();
-                } else if (msg.msg === 'close_all_menus') {
-                    menuStack = [];
-                }
-            }
-            checkpoint.activeMenus = [...menuStack];
-
-            stateCheckpoints.set(i, checkpoint);
-        };
-
-        // Enhanced seeking function with state reconstruction
-        const seekToIndex = async (targetIndex, skipMessages = false) => {
-            // Validate target index
-            targetIndex = Math.max(0, Math.min(targetIndex, data.length - 1));
-
-            // Prevent seeking if already seeking
-            if (window.isSeeking) {
-                console.warn('Already seeking, ignoring request');
-                return;
-            }
-
-            // Remember playing state before seeking
-            const wasPlayingBeforeSeek = isPlaying;
-            isPlaying = false; // Pause during seek
-            abortSleep = true; // Abort current sleep
-
-            // Reset reachedLobby if seeking backwards
-            if (targetIndex < currentIndex && reachedLobby) {
-                reachedLobby = false;
-                console.log('Reset reachedLobby flag');
-            }
-
-            window.isSeeking = true;
-
-            // Show loading indicator
-            const loadingDiv = document.createElement('div');
-            loadingDiv.style.cssText = `
-                position: fixed;
-                top: 50%;
-                left: 50%;
-                transform: translate(-50%, -50%);
-                background: rgba(0, 0, 0, 0.8);
-                color: white;
-                padding: 20px;
-                border-radius: 5px;
-                z-index: 10002;
-            `;
-            loadingDiv.textContent = 'Seeking...';
-            document.body.appendChild(loadingDiv);
-
-            try {
-                // Use setTimeout to let UI update
-                await new Promise(resolve => setTimeout(resolve, 0));
-
-            // Clear current state - use safe messages only
-            try {
-                IOHook.handle_message({msg: 'close_all_menus'});
-            } catch (e) {}
-
-            try {
-                IOHook.handle_message({msg: 'map', clear: true});
-            } catch (e) {}
-
-            // Force clear any lingering UI elements
-            try {
-                if (window.menu_stack) {
-                    window.menu_stack = [];
-                }
-                $('.menu').remove();
-                $('.ui-popup').remove();
-                $('#normal').show();
-                $('#crt').hide();
-            } catch (e) {
-                // Ignore errors if elements don't exist
-            }
-
-            // Helper function to safely apply a message
-            const safeApplyMessage = (msg) => {
-                if (!msg || !msg.msg || msg.msg === 'wtrec_input' || msg.msg === 'wtrec_status') return;
-
-                try {
-                    // Filter out problematic messages
-                    if (msg.msg === 'game_client' ||
-                        msg.msg === 'version' ||
-                        msg.msg === 'html' ||
-                        msg.msg === 'ping' ||
-                        msg.msg === 'pong') {
-                        return;
-                    }
-
-                    // Ensure message has valid structure
-                    const safeCopy = JSON.parse(JSON.stringify(msg));
-
-                    // For player messages, ensure stats are properly updated
-                    if (safeCopy.msg === 'player') {
-                        // Ensure numeric values are properly set
-                        const numericFields = ['hp', 'hp_max', 'mp', 'mp_max', 'str', 'str_max',
-                                               'int', 'int_max', 'dex', 'dex_max', 'ac', 'ev', 'sh',
-                                               'xl', 'progress', 'gold', 'depth', 'time', 'turn'];
-
-                        for (const field of numericFields) {
-                            if (safeCopy[field] !== undefined && safeCopy[field] !== null) {
-                                safeCopy[field] = Number(safeCopy[field]) || 0;
-                            }
-                        }
-                    }
-
-                    IOHook.handle_message(safeCopy);
-                } catch (e) {
-                    // Silently ignore errors during state reconstruction
-                    if (this.debugMode) {
-                        console.warn('Failed to apply message during seek:', msg.msg, e);
-                    }
-                }
-            };
-
-            // Find nearest checkpoint
-            const checkpointIndex = Math.floor(targetIndex / checkpointInterval) * checkpointInterval;
-            const checkpoint = stateCheckpoints.get(checkpointIndex);
-
-            if (checkpoint) {
-                // Apply critical state from checkpoint
-                const statesToApply = [];
-
-                if (checkpoint.lastPlayer >= 0) {
-                    statesToApply.push({idx: checkpoint.lastPlayer, msg: data[checkpoint.lastPlayer]});
-                }
-                if (checkpoint.lastMap >= 0) {
-                    statesToApply.push({idx: checkpoint.lastMap, msg: data[checkpoint.lastMap]});
-                }
-                if (checkpoint.lastUiState >= 0) {
-                    statesToApply.push({idx: checkpoint.lastUiState, msg: data[checkpoint.lastUiState]});
-                }
-                if (checkpoint.lastOptions >= 0) {
-                    statesToApply.push({idx: checkpoint.lastOptions, msg: data[checkpoint.lastOptions]});
-                }
-                if (checkpoint.lastInv >= 0) {
-                    statesToApply.push({idx: checkpoint.lastInv, msg: data[checkpoint.lastInv]});
-                }
-
-                // Apply states in chronological order
-                statesToApply.sort((a, b) => a.idx - b.idx);
-
-                for (const {msg} of statesToApply) {
-                    safeApplyMessage(msg);
-                }
-
-                // Replay from checkpoint to target, only critical state messages
-                // Skip non-critical messages during seeking for performance
-                const criticalTypes = ['player', 'map', 'ui_state', 'options', 'inv', 'equip'];
-                const maxIterations = 10000; // Prevent infinite loops
-                let iterations = 0;
-
-                for (let i = checkpointIndex; i < targetIndex && i < data.length && iterations < maxIterations; i++) {
-                    iterations++;
-                    const msg = data[i];
-                    if (msg && msg.msg && criticalTypes.includes(msg.msg)) {
-                        safeApplyMessage(msg);
-                    }
-
-                    // Yield periodically to prevent blocking
-                    if (iterations % 100 === 0) {
-                        await new Promise(resolve => setTimeout(resolve, 0));
-                    }
-                }
-
-                if (iterations >= maxIterations) {
-                    console.warn('Seeking stopped: maximum iterations reached');
-                }
-            } else {
-                // No checkpoint, replay critical state messages from start
-                const criticalTypes = ['player', 'map', 'ui_state', 'options', 'inv', 'equip'];
-                const maxIterations = 10000;
-                let iterations = 0;
-
-                for (let i = 0; i < targetIndex && i < data.length && iterations < maxIterations; i++) {
-                    iterations++;
-                    const msg = data[i];
-                    if (msg && msg.msg && criticalTypes.includes(msg.msg)) {
-                        safeApplyMessage(msg);
-                    }
-
-                    // Yield periodically to prevent blocking
-                    if (iterations % 100 === 0) {
-                        await new Promise(resolve => setTimeout(resolve, 0));
-                    }
-                }
-
-                if (iterations >= maxIterations) {
-                    console.warn('Seeking stopped: maximum iterations reached');
-                }
-            }
-
-            // Find and apply the last complete menu state if any menu is active
-            const lastMenuIdx = findLastBefore(messageIndex.menu, targetIndex);
-            if (lastMenuIdx >= 0) {
-                // Check if this menu should still be open
-                let menuClosed = false;
-                for (let i = lastMenuIdx + 1; i < targetIndex; i++) {
-                    if (data[i].msg === 'close_menu' || data[i].msg === 'close_all_menus') {
-                        menuClosed = true;
-                        break;
-                    }
-                }
-
-                if (!menuClosed) {
-                    // Re-apply the menu and all its updates
-                    safeApplyMessage(data[lastMenuIdx]);
-
-                    // Apply all menu updates after this menu
-                    for (let i = lastMenuIdx + 1; i < targetIndex && i < data.length; i++) {
-                        const msg = data[i];
-                        if (msg && msg.msg && (msg.msg === 'update_menu' || msg.msg === 'update_menu_items')) {
-                            safeApplyMessage(msg);
-                        }
-                    }
-                }
-            }
-
-            // Update current index
-            currentIndex = targetIndex;
-            updateUI(0, 0);
-
-            // Force cursor update with a small delay to ensure UI is ready
-            await new Promise(resolve => setTimeout(resolve, 50));
-            updateCursor();
-
-            } catch (e) {
-                console.error('Error during seeking:', e);
-            } finally {
-                // Remove loading indicator and reset seeking flag
-                loadingDiv.remove();
-                window.isSeeking = false;
-
-                // Final cursor update to ensure it's correct
-                updateCursor();
-
-                // Restore playing state if it was playing before seek
-                if (wasPlayingBeforeSeek) {
-                    isPlaying = true;
-                    console.log('Restoring playback after seek');
-                }
-
-                // Always force wake up the playback loop after seeking
-                abortSleep = true;
-                manualStep = true;
-            }
-        };
-
-        let startIndex = data.findIndex(d => d.wtrec && d.wtrec.timing >= startTime);
-        if (startIndex === -1) startIndex = 0;
-        const gameClientIndex = data.findIndex(d => d.msg === 'game_client');
-        const warmupIndex = Math.max(0, startIndex - 100);
-        let fastForwardTargets = [];
-        if (gameClientIndex !== -1) fastForwardTargets.push(gameClientIndex);
-        if (warmupIndex > (fastForwardTargets[fastForwardTargets.length - 1] || -1)) fastForwardTargets.push(warmupIndex);
-        if (startIndex > (fastForwardTargets[fastForwardTargets.length - 1] || -1)) fastForwardTargets.push(startIndex);
-        let fastForwardIdx = 0;
-        let fastForwardUntil = fastForwardTargets[fastForwardIdx] ?? null;
-        currentIndex = 0;
-
         const segments = [];
         const markers = [];
         const hpData = [];
         let maxHp = 0;
-        let lastHpInfo = null;
-        let segStart = 0;
-        let curPlace = null;
-        let curDepth = null;
-        let firstPlaceFound = false;
-
-        for (let i = 0; i < data.length; i++) {
-            const m = data[i];
-            if (m.msg === 'player') {
-                // Collect HP data - handle all HP-related fields
-                if (m.hp !== undefined || m.hp_max !== undefined || m.poison_survival !== undefined) {
-                    // Update lastHpInfo with new values, keeping previous values for missing fields
-                    if (!lastHpInfo) {
-                        lastHpInfo = {
-                            hp: 0,
-                            hp_max: 0,
-                            poison_survival: 0,
-                            real_hp_max: 0
-                        };
-                    }
-
-                    // Update only the fields that are present
-                    if (m.hp !== undefined) lastHpInfo.hp = Number(m.hp) || 0;
-                    if (m.hp_max !== undefined) lastHpInfo.hp_max = Number(m.hp_max) || 0;
-                    if (m.poison_survival !== undefined) lastHpInfo.poison_survival = Number(m.poison_survival) || 0;
-                    if (m.real_hp_max !== undefined) lastHpInfo.real_hp_max = Number(m.real_hp_max) || 0;
-
-                    hpData[i] = {...lastHpInfo}; // Store a copy
-                    maxHp = Math.max(maxHp, lastHpInfo.real_hp_max || lastHpInfo.hp_max);
-                } else if (lastHpInfo) {
-                    // If no HP info but we have previous HP data, use that
-                    hpData[i] = {...lastHpInfo};
+        let hp = null;
+        let segment = {start: 0, place: null, depth: null};
+        data.forEach((m, i) => {
+            if (m.msg === 'wtrec_input' && typeof m.key === 'string') keyEvents.push(i);
+            if (m.msg === 'game_ended' || m.msg === 'go_lobby') markers.push(i);
+            if (m.msg === 'player' && m.wtrec.type === 'receive') {
+                if (['hp', 'hp_max', 'poison_survival', 'real_hp_max'].some(field => m[field] !== undefined)) {
+                    hp = {
+                        hp: m.hp ?? hp?.hp ?? 0,
+                        hp_max: m.hp_max ?? hp?.hp_max ?? 0,
+                        real_hp_max: m.real_hp_max ?? hp?.real_hp_max ?? 0,
+                        poison_survival: m.poison_survival ?? hp?.poison_survival ?? m.hp ?? 0
+                    };
+                    maxHp = Math.max(maxHp, hp.real_hp_max || hp.hp_max);
                 }
-
-                if (m.place !== undefined) {
-                    const combo = `${m.place}-${m.depth || 0}`;
-
-                    // If this is the first place found and we have an unknown segment
-                    if (!firstPlaceFound && i > 0) {
-                        segments.push({start: 0, end: i - 1, place: null, depth: null});
-                        firstPlaceFound = true;
-                    }
-
-                    if (curPlace === null) {
-                        curPlace = combo;
-                        curDepth = m.depth || null;
-                        segStart = i;
-                    } else if (curPlace !== combo) {
-                        segments.push({start: segStart, end: i - 1, place: curPlace.split('-')[0], depth: curDepth});
-                        curPlace = combo;
-                        curDepth = m.depth || null;
-                        segStart = i;
-                    }
-
-                    if (!firstPlaceFound) {
-                        firstPlaceFound = true;
-                    }
+                const place = m.place ?? segment.place;
+                const depth = m.depth ?? segment.depth;
+                if (place !== segment.place || depth !== segment.depth) {
+                    if (i > segment.start) segments.push({...segment, end: i - 1});
+                    segment = {start: i, place, depth};
                 }
             }
-            if (m.msg === 'game_ended' || m.msg === 'go_lobby') {
-                markers.push(i);
-            }
-        }
-
-        // Handle the case where no place was ever found
-        if (!firstPlaceFound && data.length > 0) {
-            segments.push({start: 0, end: data.length - 1, place: null, depth: null});
-        } else if (curPlace !== null) {
-            segments.push({start: segStart, end: data.length - 1, place: curPlace.split('-')[0], depth: curDepth});
-        }
+            hpData.push(hp);
+        });
+        segments.push({...segment, end: data.length - 1});
 
         // UI creation
         const uiContainer = document.createElement('div');
@@ -642,13 +260,18 @@ export default class WTRec {
 
         // Declare updateCursor as a variable first
         let updateCursor;
+        const seekStatus = document.createElement('div');
+        seekStatus.setAttribute('role', 'status');
+        seekStatus.textContent = 'Seeking…';
+        seekStatus.hidden = true;
+        statusSection.appendChild(seekStatus);
 
         const updateUI = (originalSleep, adjustedSleep) => {
             if (keyEvents.length) keyDisplay.textContent = `Player input: ${keyAt(currentIndex)}`;
             currentMsgDisplay.textContent = `Current msg: ${data[currentIndex].msg}`;
             currentIndexDisplay.textContent = `Current index: ${currentIndex}`;
             totalLengthDisplay.textContent = `Total length: ${data.length}`;
-            progressDisplay.textContent = `Progress: ${((currentIndex / data.length) * 100).toFixed(2)}%`;
+            progressDisplay.textContent = `Progress: ${(data.length === 1 ? 100 : currentIndex / (data.length - 1) * 100).toFixed(2)}%`;
             sleepTimeDisplay.innerHTML = `Sleep: ${originalSleep.toFixed(0)}ms<br><span style="color:#888; font-size: 9px">(Adjusted: ${adjustedSleep.toFixed(0)}ms)</span>`;
 
             // Update cursor position if available
@@ -692,32 +315,30 @@ export default class WTRec {
         `;
         playPauseButton.onmouseover = () => playPauseButton.style.background = '#3a3a3a';
         playPauseButton.onmouseout = () => playPauseButton.style.background = '#2a2a2a';
-        playPauseButton.innerHTML = isPlaying ? '⏸ Pause <span style="color:#888; font-size: 9px">(Space)</span>' : '▶ Play <span style="color:#888; font-size: 9px">(Space)</span>';
+        const updatePlayButton = () => {
+            playPauseButton.innerHTML = (timeline.playing ? '⏸ Pause' : '▶ Play') + ' <span style="color:#888; font-size: 9px">(Space)</span>';
+        };
+        updatePlayButton();
         playPauseButton.title = 'Play/Pause (Space)';
         playPauseButton.onclick = () => {
-            isPlaying = !isPlaying;
-            playPauseButton.innerHTML = isPlaying ? '⏸ Pause <span style="color:#888; font-size: 9px">(Space)</span>' : '▶ Play <span style="color:#888; font-size: 9px">(Space)</span>';
-            if (isPlaying) {
-                // Reset reachedLobby if at the end and trying to play
-                if ((reachedLobby || currentIndex >= data.length - 1) && currentIndex < data.length - 1) {
-                    reachedLobby = false;
-                    console.log('Reset reachedLobby, resuming playback');
-                }
-                abortSleep = true;
-                manualStep = true;
-            }
+            timeline.playing = !timeline.playing;
+            if (timeline.playing && timeline.index === data.length - 1) timeline.seek(0);
+            timeline.wake?.();
+            updatePlayButton();
         };
         controlsSection.appendChild(playPauseButton);
 
         const speedInput = document.createElement('input');
         speedInput.type = 'number';
-        speedInput.value = currentSpeed;
+        speedInput.value = timeline.speed;
         speedInput.min = '0.1';
         speedInput.step = '0.1';
         speedInput.style.width = '50px';
         speedInput.onchange = () => {
-            currentSpeed = parseFloat(speedInput.value);
-            abortSleep = true; // Abort the current sleep
+            const value = Number(speedInput.value);
+            if (Number.isFinite(value) && value > 0) timeline.speed = value;
+            speedInput.value = timeline.speed;
+            timeline.wake?.();
         };
         const speedControl = document.createElement('div');
         speedControl.style.cssText = 'margin-bottom: 5px; display: flex; align-items: center; justify-content: space-between;';
@@ -731,7 +352,9 @@ export default class WTRec {
         stepInput.value = stepSize;
         stepInput.min = '1';
         stepInput.onchange = () => {
-            stepSize = parseInt(stepInput.value, 10);
+            const value = Number(stepInput.value);
+            if (Number.isSafeInteger(value) && value > 0) stepSize = value;
+            stepInput.value = stepSize;
         };
 
         const stepControl = document.createElement('div');
@@ -763,26 +386,7 @@ export default class WTRec {
         leftButton.title = 'Step Backward (← Arrow)';
         leftButton.onmouseover = () => leftButton.style.background = '#3a3a3a';
         leftButton.onmouseout = () => leftButton.style.background = '#2a2a2a';
-        leftButton.onclick = async () => {
-            const newIndex = Math.max(0, currentIndex - stepSize);
-            const wasPlaying = isPlaying;
-            isPlaying = false;
-            abortSleep = true;
-
-            // Reset reachedLobby if going backwards
-            if (newIndex < currentIndex && reachedLobby) {
-                reachedLobby = false;
-                console.log('Reset reachedLobby flag (left button)');
-            }
-
-            await seekToIndex(newIndex);
-
-            if (wasPlaying) {
-                isPlaying = true;
-            }
-            manualStep = true;
-            progressBar.value = currentIndex;
-        };
+        leftButton.onclick = () => timeline.step(-stepSize);
         navButtons.appendChild(leftButton);
 
         const rightButton = document.createElement('button');
@@ -791,20 +395,7 @@ export default class WTRec {
         rightButton.title = 'Step Forward (→ Arrow)';
         rightButton.onmouseover = () => rightButton.style.background = '#3a3a3a';
         rightButton.onmouseout = () => rightButton.style.background = '#2a2a2a';
-        rightButton.onclick = async () => {
-            const newIndex = Math.min(data.length - 1, currentIndex + stepSize);
-            const wasPlaying = isPlaying;
-            isPlaying = false;
-            abortSleep = true;
-
-            await seekToIndex(newIndex);
-
-            if (wasPlaying) {
-                isPlaying = true;
-            }
-            manualStep = true;
-            progressBar.value = currentIndex;
-        };
+        rightButton.onclick = () => timeline.step(stepSize);
         navButtons.appendChild(rightButton);
         controlsSection.appendChild(navButtons);
 
@@ -885,14 +476,14 @@ export default class WTRec {
                 rightButton.onclick();
             } else if (e.key === 'x') {
                 e.preventDefault();
-                currentSpeed = Math.max(0.1, parseFloat((currentSpeed - 0.1).toFixed(1)));
-                speedInput.value = currentSpeed;
-                abortSleep = true;
+                timeline.speed = Math.max(0.1, parseFloat((timeline.speed - 0.1).toFixed(1)));
+                speedInput.value = timeline.speed;
+                timeline.wake?.();
             } else if (e.key === 'c') {
                 e.preventDefault();
-                currentSpeed = parseFloat((currentSpeed + 0.1).toFixed(1));
-                speedInput.value = currentSpeed;
-                abortSleep = true;
+                timeline.speed = parseFloat((timeline.speed + 0.1).toFixed(1));
+                speedInput.value = timeline.speed;
+                timeline.wake?.();
             } else if (e.key === 'p' || e.key === 'P') {
                 e.preventDefault();
                 progressContainer.style.display = progressContainer.style.display === 'none' ? '' : 'none';
@@ -904,13 +495,9 @@ export default class WTRec {
                 // Calculate target position (0 = 0%, 1 = 10%, ..., 9 = 90%)
                 const percent = parseInt(e.key) * 0.1;
                 const targetIndex = Math.floor(percent * data.length);
-                // Reset reachedLobby if seeking from the end
-                if (reachedLobby && targetIndex < currentIndex) {
-                    reachedLobby = false;
-                }
-                seekToIndex(targetIndex);
+                timeline.seek(targetIndex);
             }
-        });
+        }, {signal: listeners.signal});
 
         // Create new progress bar
         const progressContainer = document.createElement('div');
@@ -986,8 +573,21 @@ export default class WTRec {
             return `hsl(${hue}, ${saturation}%, ${lightness}%)`;
         }
 
+        function hpColor(fraction) {
+            if (fraction > 0.75) return '#00ff00';
+            if (fraction > 0.50) return '#ffff00';
+            if (fraction > 0.25) return '#ff8800';
+            return '#ff0000';
+        }
+
         // Draw HP graph
+        const hpBackground = document.createElement('canvas');
+        hpBackground.width = 0;
         function drawHpGraph() {
+            if (hpBackground.width === hpCanvas.width && hpBackground.height === hpCanvas.height) {
+                hpCtx.drawImage(hpBackground, 0, 0);
+                return;
+            }
             hpCtx.clearRect(0, 0, hpCanvas.width, hpCanvas.height);
 
             // Draw background
@@ -1005,99 +605,27 @@ export default class WTRec {
                 hpCtx.stroke();
             }
 
-            // Draw HP bars for every HP change
-            let lastHp = null;
-            let barStartIndex = 0;
-            let hpChangeCount = 0;
-
-            for (let i = 0; i < data.length; i++) {
-                if (hpData[i]) {
-                    // Check if HP changed
-                    if (!lastHp || hpData[i].hp !== lastHp.hp || hpData[i].hp_max !== lastHp.hp_max) {
-                        // Draw bar for the previous HP value range
-                        if (lastHp && i > barStartIndex) {
-                            const startX = Math.floor((barStartIndex / data.length) * hpCanvas.width);
-                            const endX = Math.ceil((i / data.length) * hpCanvas.width);
-                            const barWidth = Math.max(1, endX - startX); // Ensure minimum width
-
-                            const hpHeight = (lastHp.hp / maxHp) * hpCanvas.height;
-                            const hpMaxHeight = ((lastHp.real_hp_max || lastHp.hp_max) / maxHp) * hpCanvas.height;
-                            const poisonSurvivalHeight = (lastHp.poison_survival / maxHp) * hpCanvas.height;
-
-                            // Draw max HP background (darker)
-                            hpCtx.fillStyle = 'rgba(50, 50, 50, 0.8)';
-                            hpCtx.fillRect(startX, hpCanvas.height - hpMaxHeight, barWidth, hpMaxHeight);
-
-                            // Draw poison bar if poisoned
-                            if (lastHp.poison_survival < lastHp.hp) {
-                                // Purple bar for poison damage
-                                hpCtx.fillStyle = 'rgba(128, 0, 255, 0.6)';
-                                hpCtx.fillRect(startX, hpCanvas.height - hpHeight, barWidth, hpHeight - poisonSurvivalHeight);
-                            }
-
-                            // Draw current HP (or poison survival) with colors
-                            const effectiveHp = Math.min(lastHp.hp, lastHp.poison_survival);
-                            const effectiveHeight = (effectiveHp / maxHp) * hpCanvas.height;
-                            const hpPercent = effectiveHp / (lastHp.real_hp_max || lastHp.hp_max);
-
-                            if (hpPercent > 0.75) {
-                                hpCtx.fillStyle = '#00ff00'; // Bright green
-                            } else if (hpPercent > 0.5) {
-                                hpCtx.fillStyle = '#ffff00'; // Bright yellow
-                            } else if (hpPercent > 0.25) {
-                                hpCtx.fillStyle = '#ff8800'; // Bright orange
-                            } else {
-                                hpCtx.fillStyle = '#ff0000'; // Bright red
-                            }
-                            hpCtx.fillRect(startX, hpCanvas.height - effectiveHeight, barWidth, effectiveHeight);
-
-
-                            hpChangeCount++;
-                        }
-
-                        lastHp = hpData[i];
-                        barStartIndex = i;
-                    }
+            // Consecutive frames share an HP object until a stat changes.
+            for (let start = 0; start < hpData.length;) {
+                const hp = hpData[start];
+                let end = start + 1;
+                while (end < hpData.length && hpData[end] === hp) end++;
+                if (hp && maxHp > 0) {
+                    const x = Math.floor(start / data.length * hpCanvas.width);
+                    const width = Math.max(1, Math.ceil(end / data.length * hpCanvas.width) - x);
+                    const bar = (value, color) => {
+                        const height = value / maxHp * hpCanvas.height;
+                        hpCtx.fillStyle = color;
+                        hpCtx.fillRect(x, hpCanvas.height - height, width, height);
+                    };
+                    const capacity = hp.real_hp_max || hp.hp_max;
+                    const effectiveHp = Math.min(hp.hp, hp.poison_survival);
+                    const percent = effectiveHp / capacity;
+                    bar(capacity, 'rgba(50, 50, 50, 0.8)');
+                    if (effectiveHp < hp.hp) bar(hp.hp, 'rgba(128, 0, 255, 0.6)');
+                    bar(effectiveHp, hpColor(percent));
                 }
-            }
-
-
-            // Draw the final bar
-            if (lastHp && data.length > barStartIndex) {
-                const startX = Math.floor((barStartIndex / data.length) * hpCanvas.width);
-                const endX = hpCanvas.width;
-                const barWidth = endX - startX;
-
-                const hpHeight = (lastHp.hp / maxHp) * hpCanvas.height;
-                const hpMaxHeight = ((lastHp.real_hp_max || lastHp.hp_max) / maxHp) * hpCanvas.height;
-                const poisonSurvivalHeight = (lastHp.poison_survival / maxHp) * hpCanvas.height;
-
-                // Draw max HP background (darker)
-                hpCtx.fillStyle = 'rgba(50, 50, 50, 0.8)';
-                hpCtx.fillRect(startX, hpCanvas.height - hpMaxHeight, barWidth, hpMaxHeight);
-
-                // Draw poison bar if poisoned
-                if (lastHp.poison_survival < lastHp.hp) {
-                    // Purple bar for poison damage
-                    hpCtx.fillStyle = 'rgba(128, 0, 255, 0.6)';
-                    hpCtx.fillRect(startX, hpCanvas.height - hpHeight, barWidth, hpHeight - poisonSurvivalHeight);
-                }
-
-                // Draw current HP (or poison survival) with colors
-                const effectiveHp = Math.min(lastHp.hp, lastHp.poison_survival);
-                const effectiveHeight = (effectiveHp / maxHp) * hpCanvas.height;
-                const hpPercent = effectiveHp / (lastHp.real_hp_max || lastHp.hp_max);
-
-                if (hpPercent > 0.75) {
-                    hpCtx.fillStyle = '#00ff00'; // Bright green
-                } else if (hpPercent > 0.5) {
-                    hpCtx.fillStyle = '#ffff00'; // Bright yellow
-                } else if (hpPercent > 0.25) {
-                    hpCtx.fillStyle = '#ff8800'; // Bright orange
-                } else {
-                    hpCtx.fillStyle = '#ff0000'; // Bright red
-                }
-                hpCtx.fillRect(startX, hpCanvas.height - effectiveHeight, barWidth, effectiveHeight);
+                start = end;
             }
 
             // Draw scale labels
@@ -1106,6 +634,9 @@ export default class WTRec {
             hpCtx.textAlign = 'right';
             hpCtx.fillText(maxHp.toString(), 35, 10);
             hpCtx.fillText('0', 35, hpCanvas.height - 2);
+            hpBackground.width = hpCanvas.width;
+            hpBackground.height = hpCanvas.height;
+            hpBackground.getContext('2d').drawImage(hpCanvas, 0, 0);
         }
 
         // Draw segments and labels
@@ -1260,46 +791,10 @@ export default class WTRec {
             const percent = currentIndex / data.length;
             cursor.style.left = (percent * 100) + '%';
 
-            // Update tooltip - find from segments which is more reliable
-            let foundPlace = false;
-            let currentPlace = null;
-            let currentDepth = null;
-            for (const seg of segments) {
-                if (currentIndex >= seg.start && currentIndex <= seg.end) {
-                    if (seg.place) {
-                        currentPlace = seg.place;
-                        currentDepth = seg.depth;
-                        tooltip.textContent = (seg.depth && seg.depth !== 0) ? `${seg.place}:${seg.depth}` : seg.place;
-                        tooltip.style.color = getPlaceColor(seg.place, seg.depth || 0);
-                        tooltip.style.display = 'block';
-                        foundPlace = true;
-                        break;
-                    }
-                }
-            }
-
-            // Fallback to searching through data if segment lookup fails
-            if (!foundPlace) {
-                for (let i = currentIndex; i >= 0; i--) {
-                    if (data[i] && data[i].msg === 'player' && data[i].place) {
-                        currentPlace = data[i].place;
-                        currentDepth = data[i].depth;
-                        const depth = data[i].depth;
-                        tooltip.textContent = (depth && depth !== 0) ? `${data[i].place}:${depth}` : data[i].place;
-                        tooltip.style.color = getPlaceColor(data[i].place, depth || 0);
-                        tooltip.style.display = 'block';
-                        foundPlace = true;
-                        break;
-                    }
-                }
-            }
-
-            // Show unknown if still not found
-            if (!foundPlace) {
-                tooltip.textContent = '(Unknown)';
-                tooltip.style.color = '#666';
-                tooltip.style.display = 'block';
-            }
+            const {place, depth} = segments.find(seg => currentIndex <= seg.end);
+            tooltip.textContent = place ? (depth ? `${place}:${depth}` : place) : '(Unknown)';
+            tooltip.style.color = place ? getPlaceColor(place, depth || 0) : '#666';
+            tooltip.style.display = 'block';
 
             // Draw current position indicator on HP graph
             drawHpGraph();
@@ -1312,13 +807,7 @@ export default class WTRec {
             hpCtx.stroke();
 
             // Update HP display element
-            let currentHp = null;
-            for (let i = currentIndex; i >= 0; i--) {
-                if (hpData[i]) {
-                    currentHp = hpData[i];
-                    break;
-                }
-            }
+            const currentHp = hpData[currentIndex];
             if (currentHp) {
                 const hpText = `${currentHp.hp}/${currentHp.hp_max}`;
                 hpDisplay.textContent = hpText;
@@ -1339,15 +828,7 @@ export default class WTRec {
 
                 // Color the text based on HP percentage
                 const hpPercent = currentHp.hp / (currentHp.real_hp_max || currentHp.hp_max);
-                if (hpPercent > 0.75) {
-                    hpDisplay.style.color = '#00ff00';
-                } else if (hpPercent > 0.5) {
-                    hpDisplay.style.color = '#ffff00';
-                } else if (hpPercent > 0.25) {
-                    hpDisplay.style.color = '#ff8800';
-                } else {
-                    hpDisplay.style.color = '#ff0000';
-                }
+                hpDisplay.style.color = hpColor(hpPercent);
 
                 // Show poison indicator if poisoned
                 if (currentHp.poison_survival < currentHp.hp) {
@@ -1452,10 +933,10 @@ export default class WTRec {
 
         // Common mouse move handler for both canvas and HP canvas
         const handleMouseMove = (e) => {
-            const rect = progressContainer.getBoundingClientRect();
+            const rect = e.currentTarget.getBoundingClientRect();
             const x = e.clientX - rect.left;
             const percent = x / rect.width;
-            const hoverIndex = Math.floor(percent * data.length);
+            const hoverIndex = Math.max(0, Math.min(data.length - 1, Math.floor(percent * data.length)));
 
             // Update hover tooltip position
             hoverTooltip.style.left = (percent * 100) + '%';
@@ -1492,13 +973,7 @@ export default class WTRec {
             }
 
             // Find HP at hover position
-            let hoverHp = null;
-            for (let i = hoverIndex; i >= 0; i--) {
-                if (hpData[i]) {
-                    hoverHp = hpData[i];
-                    break;
-                }
-            }
+            const hoverHp = hpData[hoverIndex];
 
             // Build tooltip text (without HP)
             let tooltipText = '';
@@ -1521,15 +996,7 @@ export default class WTRec {
 
                 // Color based on HP percentage
                 const hpPercent = hoverHp.hp / (hoverHp.real_hp_max || hoverHp.hp_max);
-                if (hpPercent > 0.75) {
-                    hoverHpDisplay.style.color = '#00ff00';
-                } else if (hpPercent > 0.5) {
-                    hoverHpDisplay.style.color = '#ffff00';
-                } else if (hpPercent > 0.25) {
-                    hoverHpDisplay.style.color = '#ff8800';
-                } else {
-                    hoverHpDisplay.style.color = '#ff0000';
-                }
+                hoverHpDisplay.style.color = hpColor(hpPercent);
 
                 // Show poison indicator if poisoned
                 if (hoverHp.poison_survival < hoverHp.hp) {
@@ -1588,15 +1055,9 @@ export default class WTRec {
             updateCursor();
         };
 
-        // Common click handler
-        const handleClick = async (e) => {
-            const rect = progressContainer.getBoundingClientRect();
-            const x = e.clientX - rect.left;
-            const percent = x / rect.width;
-            const targetIndex = Math.floor(percent * data.length);
-
-            // seekToIndex will handle playing state management
-            await seekToIndex(targetIndex);
+        const handleClick = e => {
+            const rect = e.currentTarget.getBoundingClientRect();
+            timeline.seek(Math.floor((e.clientX - rect.left) / rect.width * data.length));
         };
 
         // Apply handlers to both canvas and HP canvas
@@ -1615,174 +1076,51 @@ export default class WTRec {
             drawSegments();
             drawHpGraph();
             updateCursor();
-        });
+        }, {signal: listeners.signal});
 
         document.body.appendChild(progressContainer);
         drawSegments();
         drawHpGraph();
         updateCursor();
 
-        // Update references for compatibility
-        let progressBar = {
-            value: currentIndex,
-            set oninput(fn) {} // Dummy setter
+        const start = Number.isFinite(startTime) && startTime > 0
+            ? data.findIndex(frame => frame.wtrec.timing >= startTime) : 0;
+        const finished = timeline.run(start < 0 ? data.length - 1 : start);
+        const close = async () => {
+            timeline.stop();
+            await finished.catch(() => {});
+            if (this.closeReplay !== close) return;
+            this.closeReplay = null;
+            listeners.abort();
+            uiContainer.remove();
+            progressContainer.remove();
+            client.dispose();
         };
-        let cursorDiv = {
-            style: {
-                set left(val) { updateCursor(); }
-            }
-        };
-
-        while (currentIndex < data.length) {
-            // Check if seeking is in progress and wait for it to complete
-            if (window.isSeeking) {
-                await new Promise(resolve => setTimeout(resolve, 50));
-                continue;
-            }
-
-            // If not playing and not manual step, wait
-            if (!isPlaying && !manualStep) {
-                await sleep(100);
-                continue;
-            }
-
-            // Check if reached end
-            if (reachedLobby || currentIndex >= data.length - 1) {
-                if (reachedLobby) {
-                    console.log('Reached lobby, pausing playback');
-                } else {
-                    console.log('Reached end of replay, pausing playback');
-                }
-                isPlaying = false;
-                playPauseButton.innerHTML = '▶ Play <span style="color:#888; font-size: 9px">(Space)</span>';
-                await sleep(100);
-                continue;
-            }
-
-            if (isPlaying || manualStep) {
-                const current = data[currentIndex];
-                const nextIndex = Math.min(currentIndex + 1, data.length - 1);
-                const next = data[nextIndex];
-
-                try {
-                    if (current.wtrec.type === 'receive' && !['wtrec_input', 'wtrec_status'].includes(current.msg)) {
-                        if (current.msg === 'game_client') {
-                            this.safeMode = false;
-                            for (let j = currentIndex + 1; j < data.length; j++) {
-                                if (data[j].msg === 'version') {
-                                    this.gitVersion = data[j].text.split('-g').pop();
-                                    break;
-                                }
-                            }
-                            this.safeResourcePath = `https://cdn.jsdelivr.net/gh/crawl/crawl@${this.gitVersion}/crawl-ref/source/webserver/game_data/static/`;
-                            let content = current.content;
-                            let config = files.map((file, i) => {
-                                if (file.name.endsWith('.js')) {
-                                    const name = file.name.split(/[\/.]/)[3];
-                                    return {[name]: this.safeMode ? this.safeResourcePath + name : blobURLs[i] + '#'};
-                                } else {
-                                    return {};
-                                }
-                            }).reduce((a, r) => ({...a, ...r}), {});
-
-                            content = content.replace('require.config', `require.config({paths: ${JSON.stringify(config)}});\n`);
-                            content = content.replace(/game-[a-f0-9]{40}\/game/, `./game`);
-                            const matches = content.match(/\/gamedata\/[a-f0-9]{40}\/[^\s"']+/g);
-
-                            const fileKeys = Object.keys(fileMap);
-                            for (const match of matches) {
-                                let url = fileMap[match];
-                                if (!url) {
-                                    const file = match.split('/').pop();
-                                    const matchFile = fileKeys.find(f => f.endsWith(file));
-                                    url = fileMap[matchFile];
-                                }
-                                content = content.replace(match, url);
-                            }
-                            current.content = content;
-                            console.log(content);
-                        } else if (current.msg === 'options') {
-                            this.inited = true;
-                        } else if (current.msg === 'go_lobby') {
-                            reachedLobby = true;
-                        } else {
-                            console.log(current);
-                        }
-                        if (current.msg !== 'go_lobby') {
-                            IOHook.handle_message(current);
-                        }
-                        if (current.msg === 'game_client') {
-                            await new Promise(resolve => {
-                                require([`game`], (game) => {
-                                    const images = Array.from(document.querySelectorAll('#game img'));
-                                    const imagePromises = images.map(image => image.complete ? Promise.resolve() : new Promise(r => image.onload = r));
-                                    Promise.all(imagePromises).then(resolve);
-                                });
-                            });
-                        }
-                    }
-                } catch (e) {
-                    console.error(e, current);
-                }
-
-                const originalSleep = next.wtrec.timing - current.wtrec.timing;
-                const fastMode = fastForwardUntil !== null && currentIndex < fastForwardUntil;
-                const adjustedSleep = fastMode ? 0 : Math.min(originalSleep / currentSpeed, 1000 * 2);
-
-                updateUI(originalSleep, adjustedSleep);
-
-                manualStep = false; // Reset manual step flag
-                abortSleep = false;
-                const sleepPromise = sleep(adjustedSleep);
-                await Promise.race([sleepPromise, new Promise((resolve) => {
-                    const interval = setInterval(() => {
-                        if (abortSleep || window.isSeeking) {
-                            clearInterval(interval);
-                            resolve();
-                        }
-                    }, 10);
-                })]);
-
-                // Check if we were interrupted by seeking
-                if (window.isSeeking) {
-                    // Wait for seeking to complete
-                    while (window.isSeeking) {
-                        await sleep(10);
-                    }
-                    // Reset abort flag after seeking completes
-                    abortSleep = false;
-                    continue; // Don't increment, let the seek operation set currentIndex
-                }
-
-                if (!manualStep) {
-                    currentIndex = nextIndex;
-                }
-                progressBar.value = currentIndex;
-                updateCursor();
-                if (fastMode && currentIndex >= fastForwardUntil) {
-                    fastForwardIdx++;
-                    fastForwardUntil = fastForwardTargets[fastForwardIdx] ?? null;
-                }
-                if (reachedLobby) {
-                    // Already handled in main loop
-                }
-            }
+        this.closeReplay = close;
+        try {
+            await finished;
+        } catch (error) {
+            await close();
+            throw error;
         }
     }
 
     async playWTRecByInput() {
         const input = document.createElement('input');
         input.type = 'file';
-        input.accept = '.zip,.wtrec';
+        input.accept = '.zip,.wtrec,application/zip';
+        input.hidden = true;
+        input.oncancel = () => input.remove();
+        document.body.appendChild(input);
         input.onchange = async (event) => {
             const file = event.target.files[0];
-            if (file) {
-                // Check if file is 10MB or larger (10 * 1024 * 1024 bytes)
-                if (file.size >= 10 * 1024 * 1024) {
-                    this.playWTRec(file);
-                } else {
-                    alert(`File is too small (${(file.size / 1024 / 1024).toFixed(2)}MB). Please select a file that is 10MB or larger.`);
-                }
+            input.remove();
+            if (!file) return;
+            try {
+                await this.playWTRec(file);
+            } catch (error) {
+                console.error(error);
+                alert(`Could not play this WTRec. ${error.message}`);
             }
         };
         input.click();
@@ -1820,6 +1158,7 @@ export default class WTRec {
 
         // Hook outgoing
         IOHook.send_message.before.addHandler('wtrec', (msg, data) => {
+            if (this.dispatchingReplay) return;
             // if (msg === 'play' || msg === 'watch') {
             if (msg === 'play') {
                 // fresh start for each game
@@ -1852,6 +1191,7 @@ export default class WTRec {
 
         // Hook incoming
         IOHook.handle_message.before.addHandler('wtrec', (data) => {
+            if (this.dispatchingReplay) return;
             if (data && !skipRecv.has(data.msg)) {
                 // Fallback init if play/watch wasn't observed
                 if (!this._rec.startTime) {
@@ -2098,7 +1438,8 @@ export default class WTRec {
         let wtrecUrl = params.get('wtrec_url');
         try {
             const url = new URL(wtrecUrl);
-            if (!['https://wtrec.nemelex.cards', 'https://wtrec-v2.nemelex.cards'].includes(url.origin)) wtrecUrl = null;
+            if (!['https://wtrec.nemelex.cards', 'https://wtrec-v2.nemelex.cards',
+                'https://wtrec-json.nemelex.cards', 'https://wtrec-v2-json.nemelex.cards'].includes(url.origin)) wtrecUrl = null;
         } catch {
             wtrecUrl = null;
         }
@@ -2106,9 +1447,12 @@ export default class WTRec {
             const wtrecTime = parseInt(params.get('wtrec_time') || '0', 10);
             const autoplay = params.get('wtrec_autoplay') !== 'false';
             const speed = parseFloat(params.get('wtrec_speed') || '10');
-            fetch(wtrecUrl)
-                .then(r => r.blob())
-                .then(b => this.playWTRec(b, {startTime: wtrecTime, autoplay, speed}));
+            fetchRecordingBlob(wtrecUrl)
+                .then(b => this.playWTRec(b, {startTime: wtrecTime, autoplay, speed}))
+                .catch(error => {
+                    console.error('WTRec playback failed', error);
+                    alert(`Could not play this WTRec. ${error.message}`);
+                });
         }
     }
 }

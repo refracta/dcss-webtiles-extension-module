@@ -7,9 +7,32 @@ const LATENCY_CHECK_PAYLOAD = {
     email: ''
 };
 const SARANGBANG_BLACKLIST = ['CNCPublicChat'];
-const WTREC_MIN_SIZE = 10 * 1024 * 1024;
-const WTREC_INDEX_URL = 'https://wtrec-json.nemelex.cards/wtrec';
-const WTREC_FILE_BASE_URL = 'https://wtrec.nemelex.cards/wtrec';
+const WTREC_ARCHIVES = ['wtrec', 'wtrec-v2'];
+
+async function randomRecordingUrl() {
+    const archives = Math.random() < 0.5 ? WTREC_ARCHIVES : [...WTREC_ARCHIVES].reverse();
+    for (const archive of archives) {
+        const index = `https://${archive}-json.nemelex.cards/wtrec/`;
+        try {
+            const response = await fetch(index);
+            if (!response.ok) continue;
+            const users = (await response.json()).filter(entry => entry.type === 'directory');
+            for (let attempt = 0; users.length && attempt < 30; attempt++) {
+                const [user] = users.splice(Math.floor(Math.random() * users.length), 1);
+                const directory = encodeURIComponent(user.name);
+                const listing = await fetch(`${index}${directory}/`);
+                if (!listing.ok) continue;
+                const entries = await listing.json();
+                const file = randomChoice(entries.filter(entry =>
+                    entry.type === 'file' && /\.(?:wtrec|zip)$/i.test(entry.name)));
+                if (file) return `https://${archive}.nemelex.cards/wtrec/${directory}/${encodeURIComponent(file.name)}`;
+            }
+        } catch (error) {
+            console.warn('Could not read WTRec index', index, error);
+        }
+    }
+    throw new Error('Could not find a recording in either archive.');
+}
 
 export default class LobbyActions {
     latency = null;
@@ -228,76 +251,20 @@ export default class LobbyActions {
         if (url === null) {
             return;
         }
-        if (url !== '') {
-            const blob = await fetch(url).then(r => r.blob());
-            if (blob.size >= WTREC_MIN_SIZE) {
-                DWEM.Modules.WTRec.playWTRec(blob);
-            } else {
-                alert(`File is too small (${(blob.size / 1024 / 1024).toFixed(2)}MB). Please select a file that is 10MB or larger.`);
-            }
-            return;
-        }
-
-        const list = await fetch(WTREC_INDEX_URL).then(r => r.json());
-        const maxAttempts = 30;
-        let attempts = 0;
-        let largestFileUrl = null;
-        let largestFileSize = 0;
-
-        while (attempts < maxAttempts) {
-            const user = randomChoice(list).name;
-            attempts++;
-
-            const files = await fetch(`${WTREC_INDEX_URL}/${user}`).then(r => r.json());
-            for (const file of files) {
-                if (file.size > largestFileSize) {
-                    largestFileUrl = `${WTREC_FILE_BASE_URL}/${user}/${file.name}`;
-                    largestFileSize = file.size;
-                }
-            }
-
-            const largeFiles = files.filter(file => file.size >= WTREC_MIN_SIZE);
-            if (largeFiles.length > 0) {
-                const file = randomChoice(largeFiles);
-                const blob = await fetch(`${WTREC_FILE_BASE_URL}/${user}/${file.name}`).then(r => r.blob());
-                DWEM.Modules.WTRec.playWTRec(blob);
-                return;
-            }
-        }
-
-        if (largestFileUrl) {
-            console.log(`No file >= 10MB found. Playing largest file found: ${(largestFileSize / 1024 / 1024).toFixed(2)}MB`);
-            const blob = await fetch(largestFileUrl).then(r => r.blob());
-            DWEM.Modules.WTRec.playWTRec(blob);
-        } else {
-            alert('Could not find any wtrec files.');
+        try {
+            if (url === '') url = await randomRecordingUrl();
+            const response = await fetch(url);
+            if (!response.ok) throw new Error(`HTTP ${response.status}`);
+            await DWEM.Modules.WTRec.playWTRec(await response.blob());
+        } catch (error) {
+            console.error(error);
+            alert(`Could not play this WTRec. ${error.message}`);
         }
     }
 
-    async uploadWTRec(event) {
-        try {
-            event?.preventDefault?.();
-        } catch (_) {}
-
-        const input = document.createElement('input');
-        input.type = 'file';
-        input.accept = '.wtrec,.zip,application/zip';
-        input.style.display = 'none';
-        document.body.appendChild(input);
-        input.onchange = async () => {
-            const file = input.files && input.files[0];
-            document.body.removeChild(input);
-            if (!file) {
-                return;
-            }
-            try {
-                await DWEM.Modules.WTRec.playWTRec(file);
-            } catch (e) {
-                console.error(e);
-                alert('Failed to play WTRec file. Please ensure it is a valid .wtrec/.zip.');
-            }
-        };
-        input.click();
+    uploadWTRec(event) {
+        event?.preventDefault();
+        return DWEM.Modules.WTRec.playWTRecByInput();
     }
 
     enhanceWTRecLinks() {

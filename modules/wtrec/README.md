@@ -8,7 +8,8 @@ WTRec is a DWEM module that records DCSS WebTiles sessions in the browser and le
   - Session names are saved as `username__YYYY-MM-DD_HH.mm.ss`.
 
 - How to play wtrec file?
-  - On the CNC lobby page, right‑click Play WTRec button to play.
+  - Right-click **Play WTRec** in the CNC lobby to open a local recording. Left-click to enter a recording URL, or leave the URL blank to play a random recording from either archive.
+  - Browse the [original JSON index](https://wtrec-json.nemelex.cards/wtrec/) or the [v2 JSON index](https://wtrec-v2-json.nemelex.cards/wtrec/) for player directories and recording filenames.
 
 ## Commands
 - `/wtrec`: Show a quick summary of WTRec commands.

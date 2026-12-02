@@ -1,0 +1,110 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {ReplayTimeline} from './replay-timeline.js';
+import {createReplayClient, readRecording} from './replay-client.js';
+
+function fixture(changes, apply = () => {}) {
+    let state = {};
+    let rendered;
+    const events = [];
+    const data = changes.map((fields, index) => ({...fields, wtrec: {timing: index}}));
+    const timeline = new ReplayTimeline(data, {
+        async applyFrame(frame, i) {
+            await apply(i);
+            Object.assign(state, frame);
+            events.push(i);
+        },
+        reset() { state = {}; },
+        render(i) { rendered?.({i, ...state}); },
+        setSeeking() {}
+    }, {autoplay: false, speed: 100});
+    return {timeline, events, nextRender: () => new Promise(resolve => { rendered = resolve; })};
+}
+
+test('seeks include the target, preserve partial stats and remove future state on rewind', async () => {
+    const {timeline, events, nextRender} = fixture([{place: 'Dungeon', depth: 10, hp: 5}, {hp: 3}, {depth: 11}]);
+    let rendered = nextRender();
+    const done = timeline.run(1);
+    try {
+        assert.equal((await rendered).hp, 3);
+        rendered = nextRender();
+        timeline.seek(2);
+        const floor = await rendered;
+        assert.deepEqual([floor.i, floor.place, floor.depth, floor.hp], [2, 'Dungeon', 11, 3]);
+        rendered = nextRender();
+        timeline.seek(0);
+        assert.equal((await rendered).hp, 5);
+        assert.deepEqual(events, [0, 1, 2, 0]);
+    } finally {
+        timeline.stop();
+        await done;
+    }
+});
+
+test('a new seek during asynchronous client loading wins and dispatches each frame once', async () => {
+    let started, release;
+    const loading = new Promise(resolve => { started = resolve; });
+    const ready = new Promise(resolve => { release = resolve; });
+    const {timeline, events, nextRender} = fixture([{}, {}, {}, {}], i => {
+        if (i === 0) { started(); return ready; }
+    });
+    const rendered = nextRender();
+    const done = timeline.run(1);
+    try {
+        await loading;
+        timeline.step(1);
+        timeline.step(1);
+        release();
+        assert.equal((await rendered).i, 3);
+        assert.deepEqual(events, [0, 1, 2, 3]);
+        assert.equal(timeline.playing, false);
+    } finally {
+        timeline.stop();
+        await done;
+    }
+});
+
+test('the last frame is dispatched during regular playback', async () => {
+    const events = [];
+    const data = [0, 1].map(timing => ({wtrec: {timing}}));
+    let finish;
+    const end = new Promise(resolve => { finish = resolve; });
+    const timeline = new ReplayTimeline(data, {
+        applyFrame(_, i) { events.push(i); }, reset() {}, setSeeking() {},
+        render(i) { if (i === 1) finish(); }
+    }, {autoplay: true, speed: 1});
+    const done = timeline.run(0);
+    await end;
+    timeline.stop();
+    await done;
+    assert.deepEqual(events, [0, 1]);
+    assert.equal(timeline.playing, false);
+});
+
+test('accepts an archive without embedded assets and reports missing or empty timelines', async () => {
+    const data = [{msg: 'cursor', wtrec: {type: 'receive', timing: 0}}];
+    function zip(recording) {
+        const entry = recording && {name: 'wtrec.json', async: async () => JSON.stringify(recording)};
+        return {loadAsync: async () => ({file: () => entry, files: entry ? {'wtrec.json': entry} : {}})};
+    }
+    assert.deepEqual(await readRecording(zip({data}), new Blob()), {data, assets: []});
+    await assert.rejects(readRecording(zip(null), new Blob()), /missing wtrec.json/);
+    await assert.rejects(readRecording(zip({data: []}), new Blob()), /no playable timeline/);
+});
+
+test('does not dispatch orphan menu updates or modify recorded frames', async () => {
+    const events = [];
+    const client = createReplayClient(frame => {
+        events.push(frame.msg);
+        if (frame.msg === 'map') frame.cells.pop();
+    }, []);
+    const incoming = msg => ({msg, wtrec: {type: 'receive', timing: 0}});
+    for (const msg of ['menu_scroll', 'menu', 'menu_scroll', 'close_menu', 'menu_scroll', 'wtrec_input']) {
+        await client.applyFrame(incoming(msg));
+    }
+    const map = {...incoming('map'), cells: [{}]};
+    await client.applyFrame(map);
+    assert.deepEqual(events, ['menu', 'menu_scroll', 'close_menu', 'map']);
+    assert.equal(map.cells.length, 1);
+    client.dispose();
+});
