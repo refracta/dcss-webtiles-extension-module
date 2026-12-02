@@ -1,6 +1,36 @@
 --- webtiles/process_handler.py
 +++ webtiles/process_handler.py
-@@ -133,6 +133,10 @@
+@@ -29,6 +29,29 @@
+     from typing import Dict, Set, Tuple, Any
+ except:
+     pass
++
++def _wtrec_key_names():
++    # Normalized Crawl keycodes from cio.h and the WebTiles key converter.
++    names = {code: chr(code) for code in range(33, 127)}
++    names.update({ord(symbol): symbol for symbol in "£¥₩€"})
++    names.update({code: "Ctrl+" + chr(64 + code) for code in range(1, 27)})
++    names.update({8: "Backspace", 9: "Tab", 13: "Enter", 27: "Esc", 32: "Space",
++                  -255: "Delete", -1010: "Numpad Enter", -1012: "Numpad /",
++                  -1015: "Numpad *", -1016: "Numpad +", -1017: "Numpad +",
++                  -1018: "Numpad -", -1019: "Numpad .", -1020: "Numpad -", -1021: "Numpad ="})
++    navigation = ("Up", "Down", "Left", "Right", "Insert", "Home", "End", "Clear", "PageUp", "PageDown")
++    for group, prefix in enumerate(("", "Shift+", "Ctrl+", "Ctrl+Shift+")):
++        for offset, name in enumerate(navigation):
++            names[-254 + 11 * group + offset] = prefix + name
++        if group:
++            names[-244 + 11 * group] = prefix + "Tab"
++    names.update({-1000 - n: "Numpad %d" % n for n in range(10)})
++    names.update({-264 - n: "F%d" % n for n in range(1, 16)})
++    return names
++
++
++_WTREC_KEYS = _wtrec_key_names()
++
+ 
+ last_game_id = 0
+ 
+@@ -133,6 +156,10 @@
          self.lock_basename = self.formatted_time + ".ttyrec"
  
          self.end_callback = None
@@ -11,7 +41,7 @@
          self._receivers = set()
          self.last_activity_time = time.time()
          self.idle_checker = PeriodicCallback(self.check_idle, 10000)
-@@ -194,6 +198,14 @@
+@@ -194,6 +221,14 @@
          return re.search(r'"spect_only" *: *true', tocheck)
  
      def handle_process_message(self, msg, send): # type: (str, bool) -> None
@@ -26,7 +56,7 @@
          # special handling for map messages on a new spectator: these can be
          # massive, and the deflate time adds up, so only send it to new
          # spectators. This is all a bit heuristic, and probably could use
-@@ -268,6 +280,10 @@
+@@ -268,6 +303,10 @@
              self.show_block_list(source)
          elif command == "/help":
              self.chat_command_help(source)
@@ -37,7 +67,7 @@
          elif command == "/hide":
              self.hide_chat(source_ws, remainder.strip())
          elif command == "/kick":
-@@ -579,15 +595,78 @@
+@@ -579,15 +618,74 @@
              self._send_client(watcher)
              if watcher.watched_game == self:
                  watcher.send_json_options(self.game_params.id, self.username)
@@ -95,13 +125,9 @@
 +                    code = codes[0]
 +            if type(code) is not int:
 +                return
-+            label = {9: "Tab", 13: "Enter", 27: "Esc", 32: "Space", -254: "Up", -253: "Down",
-+                     -252: "Left", -251: "Right", -249: "Home", -248: "End", -246: "PageUp",
-+                     -245: "PageDown"}.get(code)
++            label = _WTREC_KEYS.get(code)
 +            if label is None:
-+                if not 33 <= code <= 126 or chr(code) not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.,<>@+*'!?:()[]^~%=":
-+                    return
-+                label = chr(code)
++                return
 +            action = dict(keycode=code)
 +        else:
 +            return
@@ -116,7 +142,7 @@
  
      def watcher_count(self):
          return len([w for w in self._receivers if w.watched_game and not w.chat_hidden])
-@@ -1075,6 +1154,7 @@
+@@ -1075,6 +1173,7 @@
              data += obj.get("text", "")
  
              self.process.write_input(utf8(data))
@@ -124,7 +150,7 @@
  
          elif obj["msg"] == "force_terminate":
              self._do_force_terminate(obj["answer"])
-@@ -1084,6 +1164,8 @@
+@@ -1084,6 +1183,8 @@
  
          elif self.conn and self.conn.open:
              self.conn.send_message(utf8(msg))
