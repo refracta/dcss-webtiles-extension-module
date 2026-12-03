@@ -129,7 +129,7 @@ export default class WTRec {
         const {startTime = 0, autoplay = true, speed = 10} = opts;
         const [{data, assets}] = await Promise.all([
             readRecording(JSZip, file),
-            new Promise((resolve, reject) => require(['jquery', 'jquery-ui'], resolve, reject))
+            this.clientReady
         ]);
         if (request !== this.playRequest) return;
         await this.closeReplay?.();
@@ -460,7 +460,23 @@ export default class WTRec {
         uiContainer.appendChild(helpSection);
 
         document.body.appendChild(uiContainer);
-        $(uiContainer).draggable();
+        uiContainer.style.touchAction = 'none';
+        let drag;
+        uiContainer.onpointerdown = event => {
+            if (!event.isPrimary || event.button !== 0 || event.target.closest('button, input, select, textarea, a')) return;
+            const bounds = uiContainer.getBoundingClientRect();
+            drag = {id: event.pointerId, x: event.clientX - bounds.left, y: event.clientY - bounds.top};
+            event.target.setPointerCapture(event.pointerId);
+            event.preventDefault();
+        };
+        uiContainer.onpointermove = event => {
+            if (event.pointerId !== drag?.id) return;
+            uiContainer.style.left = (event.clientX - drag.x) + 'px';
+            uiContainer.style.top = (event.clientY - drag.y) + 'px';
+        };
+        uiContainer.onlostpointercapture = event => {
+            if (event.pointerId === drag?.id) drag = null;
+        };
 
         document.body.tabIndex = 0;
         document.addEventListener('keydown', (e) => {
@@ -1128,7 +1144,18 @@ export default class WTRec {
 
 
     onLoad() {
-        const {SourceMapperRegistry: SMR, MatcherRegistry: MR} = DWEM;
+        const {SourceMapperRegistry: SMR} = DWEM;
+        // app.js configures the jQuery path after DWEM loads its modules. Let
+        // the real client initialize its handlers and DOM before playing frames.
+        this.clientReady = new Promise(resolve => {
+            if (require.defined('client')) {
+                require('jquery')(() => resolve());
+                return;
+            }
+            this.resolveClientReady = resolve;
+            SMR.add('client', SMR.getSourceMapper('BeforeReturnInjection',
+                '$(function () { DWEM.Modules.WTRec.resolveClientReady(); })'));
+        });
 
         const {IOHook} = DWEM.Modules;
         // Recording via RCManager (record_wtrec = true)
@@ -1189,9 +1216,15 @@ export default class WTRec {
             }
         });
 
-        // Hook incoming
+        // WebTiles requests the lobby on socket open unless the URL starts a
+        // live game. Its initial reply can arrive after a replay has rendered.
+        let initialLobbyPending = !/^#(?:watch|play)-/i.test(location.hash);
         IOHook.handle_message.before.addHandler('wtrec', (data) => {
             if (this.dispatchingReplay) return;
+            if (initialLobbyPending && data?.msg === 'go_lobby') {
+                initialLobbyPending = false;
+                if (this.closeReplay) return true;
+            }
             if (data && !skipRecv.has(data.msg)) {
                 // Fallback init if play/watch wasn't observed
                 if (!this._rec.startTime) {
@@ -1421,18 +1454,6 @@ export default class WTRec {
                 }
             }, 250);
         }
-
-        require.config({
-            paths: {
-                'jquery-ui': 'https://code.jquery.com/ui/1.12.1/jquery-ui.min'
-            },
-            shim: {
-                'jquery-ui': {
-                    deps: ['jquery'],
-                    exports: '$'
-                }
-            }
-        });
 
         const params = new URLSearchParams(location.search);
         let wtrecUrl = params.get('wtrec_url');
