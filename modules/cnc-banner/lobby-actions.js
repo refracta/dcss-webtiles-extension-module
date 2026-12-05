@@ -8,6 +8,7 @@ const LATENCY_CHECK_PAYLOAD = {
 };
 const SARANGBANG_BLACKLIST = ['CNCPublicChat'];
 const WTREC_ARCHIVES = ['wtrec', 'wtrec-v2'];
+const MIN_RANDOM_RECORDING_BYTES = 10 * 1024 * 1024;
 
 async function randomRecordingUrl() {
     const archives = Math.random() < 0.5 ? WTREC_ARCHIVES : [...WTREC_ARCHIVES].reverse();
@@ -24,14 +25,15 @@ async function randomRecordingUrl() {
                 if (!listing.ok) continue;
                 const entries = await listing.json();
                 const file = randomChoice(entries.filter(entry =>
-                    entry.type === 'file' && /\.(?:wtrec|zip)$/i.test(entry.name)));
+                    entry.type === 'file' && entry.size >= MIN_RANDOM_RECORDING_BYTES &&
+                    /\.(?:wtrec|zip)$/i.test(entry.name)));
                 if (file) return `https://${archive}.nemelex.cards/wtrec/${directory}/${encodeURIComponent(file.name)}`;
             }
         } catch (error) {
             console.warn('Could not read WTRec index', index, error);
         }
     }
-    throw new Error('Could not find a recording in either archive.');
+    throw new Error('Could not find a random recording of at least 10 MB.');
 }
 
 export default class LobbyActions {

@@ -102,6 +102,18 @@ export function createReplayClient(dispatch, assets) {
             // Several WebTiles handlers modify the message and its nested data.
             const message = structuredClone(frame);
             if (message.msg === 'game_client') return loadClient(message);
+            if (loaded && message.msg === 'ui-stack') {
+                const popups = () => Array.from(document.querySelectorAll('#ui-stack > * .ui-popup-inner > :first-child'));
+                const isMenu = popup => popup.matches('.menu, .menu_txt');
+                // The initial spectator snapshot describes the entire stack. Open
+                // events may already have arrived. Unwind them inside the snapshot
+                // so the native spectator-only, once-per-game guard covers both.
+                const close = popups().reverse().map(popup => ({msg: isMenu(popup) ? 'close_menu' : 'ui-pop'}));
+                message.items.unshift(...close);
+                dispatch(message);
+                menuDepth = popups().filter(isMenu).length;
+                return;
+            }
             // A spectator can receive menu_scroll before the corresponding menu,
             // or join after a menu was opened. No local menu can accept that delta.
             if (!menuDepth && ['menu_scroll', 'update_menu', 'update_menu_items', 'close_menu'].includes(message.msg)) return;
@@ -114,10 +126,6 @@ export function createReplayClient(dispatch, assets) {
                 menuDepth = 0;
             }
             dispatch(message);
-            if (loaded && message.msg === 'ui-stack') {
-                // An initial spectator snapshot can contain already-open menus.
-                menuDepth = document.querySelectorAll('#ui-stack .menu').length;
-            }
         },
         reset,
         dispose() {

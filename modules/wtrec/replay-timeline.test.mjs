@@ -7,7 +7,7 @@ function fixture(changes, apply = () => {}) {
     let state = {};
     let rendered;
     const events = [];
-    const data = changes.map((fields, index) => ({...fields, wtrec: {timing: index}}));
+    const data = changes.map((fields, index) => ({...fields, wtrec: {type: 'receive', timing: index}}));
     const timeline = new ReplayTimeline(data, {
         async applyFrame(frame, i) {
             await apply(i);
@@ -79,6 +79,47 @@ test('the last frame is dispatched during regular playback', async () => {
     await done;
     assert.deepEqual(events, [0, 1]);
     assert.equal(timeline.playing, false);
+});
+
+const fullMap = {msg: 'map', clear: true, cells: [{x: 2, y: 1}], vgrdc: {x: 2, y: 1}, player_on_level: true};
+
+test('seeks omit only maps superseded in the same game and retain other streams in order', async () => {
+    const map = {msg: 'map'};
+    const {timeline, events, nextRender} = fixture([
+        map, {msg: 'game_client'}, map, {msg: 'player'}, {msg: 'msgs'}, fullMap,
+        map, {...fullMap, spect_only: true}, {...fullMap, cells: []}, {msg: 'game_ended'}, fullMap
+    ]);
+    const rendered = nextRender();
+    const done = timeline.run(10);
+    try {
+        await rendered;
+        assert.deepEqual(events, [0, 1, 3, 4, 5, 6, 7, 8, 9, 10]);
+    } finally {
+        timeline.stop();
+        await done;
+    }
+});
+
+test('retargeting before a pending map replacement restores the omitted deltas', async () => {
+    let started, release;
+    const loading = new Promise(resolve => { started = resolve; });
+    const ready = new Promise(resolve => { release = resolve; });
+    const {timeline, events, nextRender} = fixture([
+        {msg: 'map', oldCell: 42}, {msg: 'player'}, {msg: 'msgs'}, fullMap
+    ], i => { if (i === 1) { started(); return ready; } });
+    const rendered = nextRender();
+    const done = timeline.run(3);
+    try {
+        await loading;
+        timeline.seek(2);
+        release();
+        const state = await rendered;
+        assert.equal(state.oldCell, 42);
+        assert.deepEqual(events, [1, 0, 1, 2]);
+    } finally {
+        timeline.stop();
+        await done;
+    }
 });
 
 test('accepts an archive without embedded assets and reports missing or empty timelines', async () => {
