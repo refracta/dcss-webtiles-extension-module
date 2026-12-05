@@ -14,6 +14,7 @@ export default class AdvancedRCEditor {
 
         const params = new URLSearchParams(location.search);
         this.urlRCFile = params.get('arce_rcfile');
+        this.urlPrepend = params.get('arce_prepend');
         this.urlAppend = params.get('arce_append');
         const gameId = params.get('arce_game_id');
         if (gameId) {
@@ -106,22 +107,31 @@ export default class AdvancedRCEditor {
                 hide_dialog();
                 return false;
             }
-            AdvancedRCEditor.edit_rc = edit_rc
+            AdvancedRCEditor.edit_rc = edit_rc;
+            AdvancedRCEditor.getEditingGame = () => editing_rc;
             $("#rc_edit_form").unbind("submit").bind("submit", send_rc);
         }
 
         const clientMapper = SMR.getSourceMapper('BeforeReturnInjection', `!${clientInjector.toString()}()`);
         SMR.add('client', clientMapper);
 
+        let currentRCRequest;
         IOHook.handle_message.after.addHandler('rc-manager', async (data) => {
             if (data.msg === 'set_game_links') {
-                if (!gameId && (this.urlRCFile || this.urlAppend)) {
+                if (!gameId && (this.urlRCFile || this.urlPrepend || this.urlAppend)) {
                     document.querySelectorAll('.edit_rc_link').forEach(e => {
                         e.style.setProperty('color', 'red', 'important'); // color: red !important;
                     });
                 }
             }
             if (data.msg === 'rcfile_contents') {
+                if (data.game_id && data.game_id !== this.getEditingGame()) {
+                    return;
+                }
+                currentRCRequest = data;
+                const {urlRCFile, urlPrepend, urlAppend} = this;
+                this.urlRCFile = this.urlPrepend = this.urlAppend = undefined;
+                document.querySelectorAll('.edit_rc_link').forEach(e => e.style.color = '');
                 textarea.style.display = '';
                 const rcfile = data.contents;
                 this?.editor?.destory?.();
@@ -143,6 +153,9 @@ export default class AdvancedRCEditor {
                 this.editor.resize();
 
                 this.editor.renderer.once("afterRender", () => {
+                    if (urlPrepend || urlAppend) {
+                        return;
+                    }
                     const lastRow = this.editor.session.getLength() - 1;
                     const lastColumn = this.editor.session.getLine(lastRow).length;
                     this.editor.gotoLine(lastRow + 1, lastColumn);
@@ -161,43 +174,51 @@ export default class AdvancedRCEditor {
 
                 textarea.style.display = 'none';
 
-                if (this.urlRCFile) {
+                if (urlRCFile) {
+                    let fetched;
                     try {
-                        const fetched = await fetch('https://rc-proxy.nemelex.cards', {
+                        fetched = await fetch('https://rc-proxy.nemelex.cards', {
                             method: 'POST',
                             headers: {
                                 'Content-Type': 'application/json'
                             },
-                            body: JSON.stringify({url: this.urlRCFile})
+                            body: JSON.stringify({url: urlRCFile})
                         }).then(r => r.text());
-                        this.editor.setValue(fetched);
-                        this.editor.renderer.updateFull(true);
-                        const lastRow = this.editor.session.getLength() - 1;
-                        const lastColumn = this.editor.session.getLine(lastRow).length;
-                        this.editor.gotoLine(lastRow + 1, lastColumn);
-                        this.editor.renderer.scrollCursorIntoView();
-                        this.editor.focus();
                     } catch (e) {
                         console.error(e);
                     }
+                    if (currentRCRequest !== data) {
+                        return;
+                    }
+                    if (fetched !== undefined) {
+                        this.editor.setValue(fetched, 1);
+                        this.editor.focus();
+                    }
                 }
 
-                if (this.urlAppend) {
+                if (urlPrepend || urlAppend) {
                     const Range = ace.require('ace/range').Range;
-                    const lastRow = this.editor.session.getLength() - 1;
-                    const lastColumn = this.editor.session.getLine(lastRow).length;
-                    this.editor.moveCursorTo(lastRow, lastColumn);
-                    this.Range = ace.require('ace/range').Range;
-                    this.editor.renderer.updateFull(true);
-                    this.editor.insert('\n' + this.urlAppend);
-                    const endRow = this.editor.session.getLength() - 1;
-                    const endColumn = this.editor.session.getLine(endRow).length;
-                    this.editor.selection.setSelectionRange(new Range(lastRow + 1, 0, endRow, endColumn));
+                    const session = this.editor.session;
+                    let selection;
+                    if (urlPrepend) {
+                        const start = {row: 0, column: 0};
+                        const needsSeparator = this.editor.getValue() && !/[\r\n]$/.test(urlPrepend);
+                        const end = session.insert(start, urlPrepend);
+                        if (needsSeparator) {
+                            session.insert(end, '\n');
+                        }
+                        selection = Range.fromPoints(start, end);
+                    }
+                    if (urlAppend) {
+                        const row = session.getLength() - 1;
+                        const start = session.insert({row, column: session.getLine(row).length}, '\n');
+                        const end = session.insert(start, urlAppend);
+                        selection = Range.fromPoints(start, end);
+                    }
+                    this.editor.selection.setSelectionRange(selection);
                     this.editor.renderer.scrollCursorIntoView();
                     this.editor.focus();
                 }
-                this.urlRCFile = this.urlAppend = undefined;
-                Array.from(document.querySelectorAll('.edit_rc_link')).forEach(e => e.style.color = '');
             }
         });
     }
