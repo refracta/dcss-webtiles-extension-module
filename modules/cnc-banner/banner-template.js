@@ -20,8 +20,11 @@ export default class BannerTemplate {
             name: '0.35 Tournament',
             startUTC: new Date(Date.UTC(2026, 12 - 1, 4, 20, 0, 0)),
             endUTC: new Date(Date.UTC(2026, 12 - 1, 20, 20, 0, 0)),
-            // Use the announcement until the official tournament site is published.
-            url: 'https://crawl.develz.org/wordpress/0-35-trunk-update-and-tournament-announcement'
+            get url() {
+                return getLocale() === 'ko'
+                    ? 'https://tournament.nemelex.cards/0.35.html'
+                    : 'https://crawl.develz.org/tournament/0.35/';
+            }
         },
         {
             id: 'ccsdt-tournament',
