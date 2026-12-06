@@ -42,7 +42,7 @@ async function downloadRecording(url, signal) {
     return response.blob();
 }
 
-export async function fetchRandomRecording(signal) {
+export async function playRandomRecording(signal, play) {
     while (true) {
         const entries = await readRecordingIndex(RANDOM_RECORDING_INDEX, signal);
         const files = entries.filter(entry => entry.size >= MIN_RANDOM_RECORDING_BYTES);
@@ -50,10 +50,13 @@ export async function fetchRandomRecording(signal) {
             const {url} = takeRandom(files);
             try {
                 const blob = await downloadRecording(url, signal);
-                if (blob.size >= MIN_RANDOM_RECORDING_BYTES) return blob;
+                if (blob.size < MIN_RANDOM_RECORDING_BYTES) continue;
+                signal.throwIfAborted();
+                await play(blob);
+                return;
             } catch (error) {
                 signal.throwIfAborted();
-                console.warn('Could not download random WTRec', url, error);
+                console.warn('Skipping unplayable random WTRec', url, error);
             }
         }
         // The catalog may be temporarily unavailable or its files may have moved.
@@ -285,13 +288,16 @@ export default class LobbyActions {
         window.addEventListener('hashchange', cancel, {signal: request.signal});
         window.addEventListener('pagehide', cancel, {signal: request.signal});
         try {
-            const file = url === ''
-                ? await fetchRandomRecording(request.signal)
-                : await downloadRecording(url, request.signal);
-            if (request.signal.aborted) return;
-            window.removeEventListener('hashchange', cancel);
-            window.removeEventListener('pagehide', cancel);
-            await DWEM.Modules.WTRec.playWTRec(file);
+            const play = file => DWEM.Modules.WTRec.playWTRec(file);
+            if (url === '') {
+                await playRandomRecording(request.signal, play);
+            } else {
+                const file = await downloadRecording(url, request.signal);
+                request.signal.throwIfAborted();
+                window.removeEventListener('hashchange', cancel);
+                window.removeEventListener('pagehide', cancel);
+                await play(file);
+            }
         } catch (error) {
             if (request.signal.aborted) return;
             console.error(error);
