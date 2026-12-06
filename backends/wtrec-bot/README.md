@@ -77,10 +77,3 @@ commands and game cell clicks in command and targeting modes. Login, chat,
 prompts, and pasted text are excluded. v2 is omitted from spectator counts.
 Set `requireRecorderProtocol: true` on v2 so it waits for the updated server
 before watching. No historical inputs can be recovered from spectator-only archives.
-
-### Lobby random-play catalog
-
-On the archive host, run `python3 random-recordings.py V1_DATA V2_DATA V1_DATA/random-recordings.json`
-every ten minutes. Each data directory contains a `wtrec/` subdirectory. The script publishes
-both archives' recordings of at least 10 MiB in descending size order and atomically replaces
-the public JSON file after a successful scan. The lobby fetches this catalog once per selection.

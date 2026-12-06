@@ -7,7 +7,7 @@ const LATENCY_CHECK_PAYLOAD = {
     email: ''
 };
 const SARANGBANG_BLACKLIST = ['CNCPublicChat'];
-const RANDOM_RECORDING_INDEX = 'https://wtrec-json.nemelex.cards/random-recordings.json';
+const WTREC_ARCHIVES = ['wtrec', 'wtrec-v2'];
 const MIN_RANDOM_RECORDING_BYTES = 10 * 1024 * 1024;
 
 function takeRandom(items) {
@@ -42,24 +42,49 @@ async function downloadRecording(url, signal) {
     return response.blob();
 }
 
+async function listRecordingPlayers(signal) {
+    const players = new Map();
+    await Promise.all(WTREC_ARCHIVES.map(async archive => {
+        const index = `https://${archive}-json.nemelex.cards/wtrec/`;
+        for (const {type, name} of await readRecordingIndex(index, signal)) {
+            if (type !== 'directory') continue;
+            const player = name.toLowerCase();
+            if (!players.has(player)) players.set(player, []);
+            players.get(player).push({archive, path: encodeURIComponent(name) + '/'});
+        }
+    }));
+    return Array.from(players.values());
+}
+
+async function listPlayerRecordings(directories, signal) {
+    const listings = await Promise.all(directories.map(async ({archive, path}) => {
+        const entries = await readRecordingIndex(`https://${archive}-json.nemelex.cards/wtrec/${path}`, signal);
+        return entries.filter(file => file.type === 'file' && file.size > MIN_RANDOM_RECORDING_BYTES &&
+            /\.(?:wtrec|zip)$/i.test(file.name)).map(file =>
+            `https://${archive}.nemelex.cards/wtrec/${path}${encodeURIComponent(file.name)}`);
+    }));
+    return listings.flat();
+}
+
 export async function playRandomRecording(signal, play) {
     while (true) {
-        const entries = await readRecordingIndex(RANDOM_RECORDING_INDEX, signal);
-        const files = entries.filter(entry => entry.size >= MIN_RANDOM_RECORDING_BYTES);
-        while (files.length) {
-            const {url} = takeRandom(files);
-            try {
-                const blob = await downloadRecording(url, signal);
-                if (blob.size < MIN_RANDOM_RECORDING_BYTES) continue;
-                signal.throwIfAborted();
-                await play(blob);
-                return;
-            } catch (error) {
-                signal.throwIfAborted();
-                console.warn('Skipping unplayable random WTRec', url, error);
+        const players = await listRecordingPlayers(signal);
+        while (players.length) {
+            const files = await listPlayerRecordings(takeRandom(players), signal);
+            while (files.length) {
+                const url = takeRandom(files);
+                try {
+                    const blob = await downloadRecording(url, signal);
+                    if (blob.size <= MIN_RANDOM_RECORDING_BYTES) continue;
+                    signal.throwIfAborted();
+                    await play(blob);
+                    return;
+                } catch (error) {
+                    signal.throwIfAborted();
+                    console.warn('Skipping unplayable random WTRec', url, error);
+                }
             }
         }
-        // The catalog may be temporarily unavailable or its files may have moved.
         signal.throwIfAborted();
         await wait(5000);
     }
