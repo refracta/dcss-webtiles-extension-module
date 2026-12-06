@@ -3,53 +3,45 @@ import test from 'node:test';
 import {fetchRandomRecording} from './lobby-actions.js';
 
 const minimum = 10 * 1024 * 1024;
-const user = name => ({type: 'directory', name});
-const file = (name, size) => ({type: 'file', name, size});
+const catalog = 'https://wtrec-json.nemelex.cards/random-recordings.json';
+const archive = 'https://wtrec.nemelex.cards/wtrec/user/';
+const entry = (name, size) => ({url: archive + name, size});
 const download = size => new Response(new Blob([new Uint8Array(size)]));
 
-test('searches beyond 30 users per archive and continues past failed or undersized downloads', async t => {
-    const visited = new Set();
-    const downloads = [];
+test('one catalog fetch covers both archives and retries other candidates from the same response', async t => {
+    const calls = [];
+    const match = 'https://wtrec-v2.nemelex.cards/wtrec/user/match.zip';
+    t.mock.method(Math, 'random', () => 0);
     t.mock.method(globalThis, 'fetch', async url => {
-        const {pathname, hostname} = new URL(url);
-        if (pathname === '/wtrec/') {
-            return Response.json(Array.from({length: 40}, (_, i) => user(String(i))));
-        }
-        if (hostname.includes('-json.')) {
-            assert.ok(!visited.has(url));
-            visited.add(url);
-            if (visited.size === 61) return Response.json([file('gone.wtrec', minimum)]);
-            if (visited.size === 62) return Response.json([file('stale.wtrec', minimum)]);
-            if (visited.size === 63) return Response.json([file('match.zip', minimum)]);
-            return Response.json([file('short.wtrec', minimum - 1)]);
-        }
-        const name = pathname.split('/').pop();
-        downloads.push(name);
-        if (name === 'gone.wtrec') return new Response(null, {status: 404});
-        return download(name === 'stale.wtrec' ? 1 : minimum);
-    });
-    const result = await fetchRandomRecording(AbortSignal.timeout(5000));
-    assert.equal(result.size, minimum);
-    assert.deepEqual(downloads, ['gone.wtrec', 'stale.wtrec', 'match.zip']);
-    assert.equal(visited.size, 63);
-});
-
-test('refreshes exhausted indexes, including an archive that was temporarily unavailable', async t => {
-    t.mock.timers.enable({apis: ['setTimeout']});
-    let roots = 0;
-    t.mock.method(globalThis, 'fetch', async url => {
-        if (new URL(url).pathname === '/wtrec/') {
-            roots++;
-            if (roots <= 2) return roots === 1 ? Response.json([]) : new Response(null, {status: 503});
-            return Response.json([user('new')]);
-        }
-        if (url.endsWith('/new/')) return Response.json([file('new.wtrec', minimum)]);
+        calls.push(url);
+        if (url === catalog) return Response.json([
+            entry('gone.wtrec', minimum), entry('short.wtrec', minimum - 1),
+            {url: match, size: minimum}, entry('stale.wtrec', minimum)
+        ]);
+        if (url === archive + 'gone.wtrec') return new Response(null, {status: 404});
+        if (url === archive + 'stale.wtrec') return download(1);
         return download(minimum);
     });
+    assert.equal((await fetchRandomRecording(AbortSignal.timeout(5000))).size, minimum);
+    assert.deepEqual(calls, [catalog, archive + 'gone.wtrec', archive + 'stale.wtrec', match]);
+});
+
+test('refreshes a temporarily unavailable or empty catalog until a recording appears', async t => {
+    t.mock.timers.enable({apis: ['setTimeout']});
+    let reads = 0;
+    t.mock.method(globalThis, 'fetch', async url => {
+        if (url !== catalog) return download(minimum);
+        reads++;
+        if (reads === 1) return new Response(null, {status: 503});
+        if (reads === 2) return Response.json([]);
+        return Response.json([entry('new.wtrec', minimum)]);
+    });
     const pending = fetchRandomRecording(AbortSignal.timeout(5000));
-    await new Promise(resolve => setImmediate(resolve));
-    assert.equal(roots, 2);
-    t.mock.timers.tick(5000);
+    for (let i = 1; i <= 2; i++) {
+        await new Promise(resolve => setImmediate(resolve));
+        assert.equal(reads, i);
+        t.mock.timers.tick(5000);
+    }
     assert.equal((await pending).size, minimum);
-    assert.equal(roots, 4);
+    assert.equal(reads, 3);
 });

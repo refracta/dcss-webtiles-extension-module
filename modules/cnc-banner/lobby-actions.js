@@ -7,7 +7,7 @@ const LATENCY_CHECK_PAYLOAD = {
     email: ''
 };
 const SARANGBANG_BLACKLIST = ['CNCPublicChat'];
-const WTREC_ARCHIVES = ['wtrec', 'wtrec-v2'];
+const RANDOM_RECORDING_INDEX = 'https://wtrec-json.nemelex.cards/random-recordings.json';
 const MIN_RANDOM_RECORDING_BYTES = 10 * 1024 * 1024;
 
 function takeRandom(items) {
@@ -44,32 +44,19 @@ async function downloadRecording(url, signal) {
 
 export async function fetchRandomRecording(signal) {
     while (true) {
-        const archives = Math.random() < 0.5 ? WTREC_ARCHIVES : [...WTREC_ARCHIVES].reverse();
-        const queues = await Promise.all(archives.map(async archive => {
-            const index = `https://${archive}-json.nemelex.cards/wtrec/`;
-            const entries = await readRecordingIndex(index, signal);
-            return {archive, index, users: entries.filter(entry => entry.type === 'directory')};
-        }));
-        while (queues.some(queue => queue.users.length)) {
-            for (const {archive, index, users} of queues) {
-                if (!users.length) continue;
-                const directory = encodeURIComponent(takeRandom(users).name);
-                const entries = await readRecordingIndex(`${index}${directory}/`, signal);
-                const files = entries.filter(entry => entry.type === 'file' &&
-                    entry.size >= MIN_RANDOM_RECORDING_BYTES && /\.(?:wtrec|zip)$/i.test(entry.name));
-                while (files.length) {
-                    const name = encodeURIComponent(takeRandom(files).name);
-                    try {
-                        const blob = await downloadRecording(`https://${archive}.nemelex.cards/wtrec/${directory}/${name}`, signal);
-                        if (blob.size >= MIN_RANDOM_RECORDING_BYTES) return blob;
-                    } catch (error) {
-                        signal.throwIfAborted();
-                        console.warn('Could not download random WTRec', name, error);
-                    }
-                }
+        const entries = await readRecordingIndex(RANDOM_RECORDING_INDEX, signal);
+        const files = entries.filter(entry => entry.size >= MIN_RANDOM_RECORDING_BYTES);
+        while (files.length) {
+            const {url} = takeRandom(files);
+            try {
+                const blob = await downloadRecording(url, signal);
+                if (blob.size >= MIN_RANDOM_RECORDING_BYTES) return blob;
+            } catch (error) {
+                signal.throwIfAborted();
+                console.warn('Could not download random WTRec', url, error);
             }
         }
-        // Both indexes were exhausted. New recordings may appear on the next pass.
+        // The catalog may be temporarily unavailable or its files may have moved.
         signal.throwIfAborted();
         await wait(5000);
     }
