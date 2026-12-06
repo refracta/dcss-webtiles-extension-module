@@ -169,7 +169,15 @@ export default class TranslationModule {
                     $("#stats_rightcolumn span:contains('Time:')").text(translate("Time:", 'interface@stats.text'))
                     $("#stats_rightcolumn span:contains('Gold:')").text(translate("Gold:", 'interface@stats.text'))
                     $("#stats_rightcolumn span.stats_caption:contains('Doom:')").text(translate("Doom:", 'interface@stats.text'))
-                    $("#stats_contam_ui > .stats_caption").text(translate("Contam:", 'interface@stats.text'));
+                    const contamCaption = $("#stats_contam_ui > .stats_caption");
+                    contamCaption.text(translate("Contam:", 'interface@stats.text'));
+                    if (language === 'ko') {
+                        // The Korean captions have equal widths, so they need the same leading margin.
+                        const doomCaption = document.querySelector("#stats_doom_ui > .stats_caption");
+                        if (doomCaption) {
+                            contamCaption.css("margin-left", doomCaption.style.marginLeft);
+                        }
+                    }
                 }
             }
         }
