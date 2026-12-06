@@ -7,7 +7,8 @@ const LATENCY_CHECK_PAYLOAD = {
     email: ''
 };
 const SARANGBANG_BLACKLIST = ['CNCPublicChat'];
-const WTREC_ARCHIVES = ['wtrec', 'wtrec-v2'];
+const WTREC_INDEX = 'https://wtrec-json.nemelex.cards/wtrec/';
+const WTREC_FILES = 'https://wtrec.nemelex.cards/wtrec/';
 const MIN_RANDOM_RECORDING_BYTES = 10 * 1024 * 1024;
 
 function takeRandom(items) {
@@ -42,37 +43,17 @@ async function downloadRecording(url, signal) {
     return response.blob();
 }
 
-async function listRecordingPlayers(signal) {
-    const players = new Map();
-    await Promise.all(WTREC_ARCHIVES.map(async archive => {
-        const index = `https://${archive}-json.nemelex.cards/wtrec/`;
-        for (const {type, name} of await readRecordingIndex(index, signal)) {
-            if (type !== 'directory') continue;
-            const player = name.toLowerCase();
-            if (!players.has(player)) players.set(player, []);
-            players.get(player).push({archive, path: encodeURIComponent(name) + '/'});
-        }
-    }));
-    return Array.from(players.values());
-}
-
-async function listPlayerRecordings(directories, signal) {
-    const listings = await Promise.all(directories.map(async ({archive, path}) => {
-        const entries = await readRecordingIndex(`https://${archive}-json.nemelex.cards/wtrec/${path}`, signal);
-        return entries.filter(file => file.type === 'file' && file.size > MIN_RANDOM_RECORDING_BYTES &&
-            /\.(?:wtrec|zip)$/i.test(file.name)).map(file =>
-            `https://${archive}.nemelex.cards/wtrec/${path}${encodeURIComponent(file.name)}`);
-    }));
-    return listings.flat();
-}
-
 export async function playRandomRecording(signal, play) {
     while (true) {
-        const players = await listRecordingPlayers(signal);
+        const index = await readRecordingIndex(WTREC_INDEX, signal);
+        const players = index.filter(entry => entry.type === 'directory');
         while (players.length) {
-            const files = await listPlayerRecordings(takeRandom(players), signal);
+            const directory = encodeURIComponent(takeRandom(players).name) + '/';
+            const entries = await readRecordingIndex(WTREC_INDEX + directory, signal);
+            const files = entries.filter(file => file.type === 'file' && file.size > MIN_RANDOM_RECORDING_BYTES &&
+                /\.(?:wtrec|zip)$/i.test(file.name));
             while (files.length) {
-                const url = takeRandom(files);
+                const url = WTREC_FILES + directory + encodeURIComponent(takeRandom(files).name);
                 try {
                     const blob = await downloadRecording(url, signal);
                     if (blob.size <= MIN_RANDOM_RECORDING_BYTES) continue;
