@@ -10,30 +10,69 @@ const SARANGBANG_BLACKLIST = ['CNCPublicChat'];
 const WTREC_ARCHIVES = ['wtrec', 'wtrec-v2'];
 const MIN_RANDOM_RECORDING_BYTES = 10 * 1024 * 1024;
 
-async function randomRecordingUrl() {
-    const archives = Math.random() < 0.5 ? WTREC_ARCHIVES : [...WTREC_ARCHIVES].reverse();
-    for (const archive of archives) {
-        const index = `https://${archive}-json.nemelex.cards/wtrec/`;
-        try {
-            const response = await fetch(index);
-            if (!response.ok) continue;
-            const users = (await response.json()).filter(entry => entry.type === 'directory');
-            for (let attempt = 0; users.length && attempt < 30; attempt++) {
-                const [user] = users.splice(Math.floor(Math.random() * users.length), 1);
-                const directory = encodeURIComponent(user.name);
-                const listing = await fetch(`${index}${directory}/`);
-                if (!listing.ok) continue;
-                const entries = await listing.json();
-                const file = randomChoice(entries.filter(entry =>
-                    entry.type === 'file' && entry.size >= MIN_RANDOM_RECORDING_BYTES &&
-                    /\.(?:wtrec|zip)$/i.test(entry.name)));
-                if (file) return `https://${archive}.nemelex.cards/wtrec/${directory}/${encodeURIComponent(file.name)}`;
-            }
-        } catch (error) {
-            console.warn('Could not read WTRec index', index, error);
+function takeRandom(items) {
+    const i = Math.floor(Math.random() * items.length);
+    const item = items[i];
+    items[i] = items[items.length - 1];
+    items.pop();
+    return item;
+}
+
+async function readRecordingIndex(url, signal) {
+    signal.throwIfAborted();
+    try {
+        const response = await fetch(url, {
+            cache: 'no-cache',
+            signal: AbortSignal.any ? AbortSignal.any([signal, AbortSignal.timeout(15000)]) : signal
+        });
+        if (response.ok) {
+            const entries = await response.json();
+            if (Array.isArray(entries)) return entries;
         }
+    } catch (error) {
+        signal.throwIfAborted();
+        console.warn('Could not read WTRec index', url, error);
     }
-    throw new Error('Could not find a random recording of at least 10 MB.');
+    return [];
+}
+
+async function downloadRecording(url, signal) {
+    const response = await fetch(url, {signal});
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    return response.blob();
+}
+
+export async function fetchRandomRecording(signal) {
+    while (true) {
+        const archives = Math.random() < 0.5 ? WTREC_ARCHIVES : [...WTREC_ARCHIVES].reverse();
+        const queues = await Promise.all(archives.map(async archive => {
+            const index = `https://${archive}-json.nemelex.cards/wtrec/`;
+            const entries = await readRecordingIndex(index, signal);
+            return {archive, index, users: entries.filter(entry => entry.type === 'directory')};
+        }));
+        while (queues.some(queue => queue.users.length)) {
+            for (const {archive, index, users} of queues) {
+                if (!users.length) continue;
+                const directory = encodeURIComponent(takeRandom(users).name);
+                const entries = await readRecordingIndex(`${index}${directory}/`, signal);
+                const files = entries.filter(entry => entry.type === 'file' &&
+                    entry.size >= MIN_RANDOM_RECORDING_BYTES && /\.(?:wtrec|zip)$/i.test(entry.name));
+                while (files.length) {
+                    const name = encodeURIComponent(takeRandom(files).name);
+                    try {
+                        const blob = await downloadRecording(`https://${archive}.nemelex.cards/wtrec/${directory}/${name}`, signal);
+                        if (blob.size >= MIN_RANDOM_RECORDING_BYTES) return blob;
+                    } catch (error) {
+                        signal.throwIfAborted();
+                        console.warn('Could not download random WTRec', name, error);
+                    }
+                }
+            }
+        }
+        // Both indexes were exhausted. New recordings may appear on the next pass.
+        signal.throwIfAborted();
+        await wait(5000);
+    }
 }
 
 export default class LobbyActions {
@@ -247,25 +286,38 @@ export default class LobbyActions {
     }
 
     async playWTRec() {
-        let url = prompt(
+        const url = prompt(
             "Please enter a URL in the form of\n\"https://wtrec.nemelex.cards/wtrec/*/*.wtrec\".\n\nOK with empty input ('') = play random.\nCancel = do nothing."
         );
         if (url === null) {
             return;
         }
+        this.recordingRequest?.abort();
+        const request = this.recordingRequest = new AbortController();
+        const cancel = () => request.abort();
+        window.addEventListener('hashchange', cancel, {signal: request.signal});
+        window.addEventListener('pagehide', cancel, {signal: request.signal});
         try {
-            if (url === '') url = await randomRecordingUrl();
-            const response = await fetch(url);
-            if (!response.ok) throw new Error(`HTTP ${response.status}`);
-            await DWEM.Modules.WTRec.playWTRec(await response.blob());
+            const file = url === ''
+                ? await fetchRandomRecording(request.signal)
+                : await downloadRecording(url, request.signal);
+            if (request.signal.aborted) return;
+            window.removeEventListener('hashchange', cancel);
+            window.removeEventListener('pagehide', cancel);
+            await DWEM.Modules.WTRec.playWTRec(file);
         } catch (error) {
+            if (request.signal.aborted) return;
             console.error(error);
             alert(`Could not play this WTRec. ${error.message}`);
+        } finally {
+            request.abort();
+            if (this.recordingRequest === request) this.recordingRequest = null;
         }
     }
 
     uploadWTRec(event) {
         event?.preventDefault();
+        this.recordingRequest?.abort();
         return DWEM.Modules.WTRec.playWTRecByInput();
     }
 
