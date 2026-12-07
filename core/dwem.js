@@ -15,11 +15,9 @@ export default class DWEM {
     }
 
     async init() {
-        const config = this.Config;
-        this.Config = config;
-        const paths = config.Modules;
+        const paths = this.Config.Modules;
         this.ModuleClasses = [];
-        let loadResults = await Promise.allSettled(paths.map(path => import(path)));
+        const loadResults = await Promise.allSettled(paths.map(path => import(path)));
         for (let i = 0; i < loadResults.length; i++) {
             const loadResult = loadResults[i];
             const path = paths[i];
@@ -180,36 +178,27 @@ export default class DWEM {
     }
 
     get Config() {
-        const defaultConfig = {
-            Version: DWEM.version, Modules: []
-        };
-        if (!localStorage.DWEM) {
-            localStorage.DWEM = JSON.stringify(defaultConfig);
+        const defaults = JSON.parse(localStorage.getItem('DWEM_MODULES') ?? '[]');
+        const saved = localStorage.getItem('DWEM');
+        const config = saved ? JSON.parse(saved) : {};
+
+        if (!config.UserModules || !config.DisabledModules || config.Version !== DWEM.version || 'Modules' in config) {
+            config.UserModules ??= [];
+            config.DisabledModules ??= [];
+            config.Version = DWEM.version;
+            this.Config = config;
         }
-        const config = JSON.parse(localStorage.DWEM);
-        if (DWEM.version !== config.Version) {
-            if (confirm(`DWEM config version mismatch. (Config: ${config.Version}, DWEM: ${DWEM.version})\nDo you want to keep your settings?`)) {
-                config.Version = DWEM.version;
-                this.Config = config;
-            } else {
-                localStorage.DWEM = JSON.stringify(defaultConfig);
-            }
-        }
-        const moduleSet = new Set();
-        const defaultModules = JSON.parse(localStorage.DWEM_MODULES || '[]');
-        const configModules = config.Modules;
-        const allModules = [...defaultModules, ...configModules];
-        config.Modules = [];
-        for (const module of allModules) {
-            if (!moduleSet.has(module)) {
-                config.Modules.push(module);
-            }
-            moduleSet.add(module);
-        }
-        return config;
+
+        const paths = [...new Set([...defaults, ...config.UserModules])];
+        const disabled = new Set(config.DisabledModules);
+        const manager = '../modules/module-manager/index.js';
+        disabled.delete(manager);
+        disabled.delete(new URL(manager, import.meta.url).href);
+        return {...config, Modules: paths.filter(path => !disabled.has(path))};
     }
 
     set Config(config) {
-        localStorage.DWEM = JSON.stringify(config);
+        const {Modules, ...settings} = config;
+        localStorage.setItem('DWEM', JSON.stringify(settings));
     }
 }
