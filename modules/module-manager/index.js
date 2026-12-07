@@ -35,9 +35,10 @@ const style = `
     .add-module input { min-width: 0; background: #1b1b1b; color: #fff; border: 1px solid #7d623c; font: inherit; padding: 2px 5px; }
     .add-module button, .remove-module { border: 1px solid #7d623c; background: transparent; color: #ffdf87; }
     button { font: inherit; cursor: pointer; }
-    .filters button, .inspect {
+    .filters button, .inspect, .dependencies button {
         border: 0; background: transparent; color: inherit; text-align: left; padding: 0;
     }
+    .dependencies button { color: #ffdf87; text-decoration: underline; overflow-wrap: anywhere; }
     .filters button { color: #bbb; border-bottom: 2px solid transparent; }
     .filters button[aria-pressed=true] { color: #ffdf87; border-color: #7d623c; }
     .filters button:hover, .inspect:hover { text-decoration: underline; }
@@ -437,7 +438,7 @@ export default class ModuleManager {
         info.querySelector('.version').textContent = module.version ? `:${module.version}` : '';
         info.querySelector('.description').textContent = module.description ?? '';
         info.querySelector('.reason').textContent = row.dataset.reason;
-        info.querySelector('.dependencies').textContent = module.dependencies?.join(', ') || (module.dependencies ? 'None' : '—');
+        this.showDependencies(info.querySelector('.dependencies'), module.dependencies);
         info.querySelector('.remove-module').hidden = !DWEM.Config.UserModules.includes(module.path);
         const link = info.querySelector('.entrypoint');
         link.removeAttribute('href');
@@ -448,6 +449,36 @@ export default class ModuleManager {
         if (changed) {
             info.scrollTop = 0;
             this.showReadme(module, link);
+        }
+    }
+
+    showDependencies(list, dependencies) {
+        list.replaceChildren();
+        if (!dependencies?.length) {
+            list.textContent = dependencies ? 'None' : '—';
+            return;
+        }
+        for (const dependency of dependencies) {
+            if (list.hasChildNodes()) list.append(', ');
+            const target = DWEM.ModuleClasses.find(module => module.name === dependency || module.identifier === dependency);
+            if (!target || !Object.hasOwn(DWEM.Modules, target.name)) {
+                list.append(dependency);
+                continue;
+            }
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.textContent = dependency;
+            button.onclick = () => {
+                const row = this.rows.get(target);
+                if (row.hidden) {
+                    this.filter = 'all';
+                    this.updateStatus(target);
+                } else {
+                    this.showDetails(target);
+                }
+                row.querySelector('.inspect').focus();
+            };
+            list.append(button);
         }
     }
 
