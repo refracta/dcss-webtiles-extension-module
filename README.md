@@ -99,7 +99,7 @@ export default class BasicModule {
 
 # Source remapping
 
-Webtiles defines its chat panel inside the RequireJS `chat` module. To expose the panel’s local `toggle` function, replace `BasicModule.onLoad()` in the example above with this method.
+Webtiles defines its chat panel inside the RequireJS `chat` module. To expose the panel’s local `toggle` function, replace `BasicModule.onLoad()` in the example above with this method. [Crawl’s `toggle()` implementation](https://github.com/crawl/crawl/blob/450f85a180ecf73de54242aa2f3663bc6c8ec73b/crawl-ref/source/webserver/static/scripts/chat.js#L128-L143)
 
 ```javascript
 onLoad() {
@@ -112,7 +112,9 @@ onLoad() {
 }
 ```
 
-`onLoad()` registers the mapper. When RequireJS runs the `chat` factory, the assignment runs just before its final `return`, where `toggle` is in scope. After reloading Webtiles with the module enabled, run `DWEM.Modules.BasicModule.toggleChat()` in the browser console to open or close the chat panel.
+`onLoad()` registers the mapper. When RequireJS runs the `chat` factory, the assignment runs just before its final `return`, where `toggle` is in scope. [Crawl’s `chat` return statement](https://github.com/crawl/crawl/blob/450f85a180ecf73de54242aa2f3663bc6c8ec73b/crawl-ref/source/webserver/static/scripts/chat.js#L230-L236)
+
+After reloading Webtiles with the module enabled, run `DWEM.Modules.BasicModule.toggleChat()` in the browser console to open or close the chat panel.
 
 For a longer example, see how TestModule1 exposes chat functions and how IOHook wraps the message handlers in `client` and `comm`. [TestModule1](modules/test-module1/index.js) · [IOHook](modules/io-hook/index.js)
 
