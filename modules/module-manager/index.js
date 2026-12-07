@@ -23,7 +23,11 @@ const style = `
     h2 { font-size: 18px; }
     h3 { font-size: 1em; overflow-wrap: anywhere; }
     a { color: inherit; }
-    .project-link { color: #ccc; font-size: .875em; }
+    .version-actions { display: flex; align-items: baseline; flex-wrap: wrap; justify-content: end; gap: 8px; }
+    .project-link, .update-button { font-size: .875em; }
+    .project-link { color: #ccc; }
+    .update-button { border: 1px solid #7d623c; background: transparent; color: #ffdf87; padding: 2px 6px; }
+    .update-button:hover:enabled { border-color: #ffdf87; }
     .filters { display: flex; flex-wrap: wrap; gap: 12px; margin: 12px 0 8px; }
     button { font: inherit; cursor: pointer; }
     .filters button, .inspect {
@@ -131,7 +135,10 @@ export default class ModuleManager {
             <dialog aria-labelledby="manager-title">
                 <header>
                     <h2 id="manager-title">Module Manager</h2>
-                    <a class="project-link" href="https://github.com/refracta/dcss-webtiles-extension-module" target="_blank" rel="noopener"></a>
+                    <div class="version-actions">
+                        <a class="project-link" href="https://github.com/refracta/dcss-webtiles-extension-module" target="_blank" rel="noopener"></a>
+                        <button type="button" class="update-button" title="Fetch the latest DWEM version and reload Webtiles">Update DWEM</button>
+                    </div>
                 </header>
                 <div class="filters" role="group" aria-label="Filter modules">
                     <button type="button" data-filter="all">All (<span></span>)</button>
@@ -160,6 +167,12 @@ export default class ModuleManager {
         document.body.append(this.content);
         this.container = this.shadow.querySelector('dialog');
         this.shadow.querySelector('.project-link').textContent = `DWEM v${DWEM.Config.Version}`;
+        const update = this.shadow.querySelector('.update-button');
+        if (localStorage.DWEM_DEBUG === 'true') {
+            update.disabled = true;
+            update.title = 'The debug loader is active.';
+        }
+        update.onclick = () => this.updateVersion(update);
         this.shadow.querySelector('.close-button').onclick = () => this.toggle(false);
         this.shadow.querySelector('.reload-button').onclick = () => location.reload();
         this.filter = 'all';
@@ -186,6 +199,28 @@ export default class ModuleManager {
                 this.toggle();
             }
         }, true);
+    }
+
+    async updateVersion(button) {
+        button.disabled = true;
+        button.textContent = 'Checking…';
+        try {
+            const response = await fetch('https://api.github.com/repos/refracta/dcss-webtiles-extension-module/commits/main', {cache: 'no-store'});
+            if (!response.ok) {
+                throw new Error(`HTTP ${response.status}`);
+            }
+            const {sha} = await response.json();
+            if (!/^[0-9a-f]{40}$/.test(sha)) {
+                throw new Error('Invalid commit SHA');
+            }
+            localStorage.setItem('DWEM_LATEST', sha);
+            localStorage.setItem('DWEM_LATEST_TIME', String(Date.now()));
+            location.reload();
+        } catch {
+            button.disabled = false;
+            button.textContent = 'Update DWEM';
+            this.shadow.querySelector('.message').textContent = 'Could not check for a DWEM update. Try again.';
+        }
     }
 
     toggle(forceState = !this.container.open) {
