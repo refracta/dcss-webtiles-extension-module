@@ -62,7 +62,7 @@ export default class Translator {
         });
     }
 
-    translate(target, language, category) {
+    translate(target, language, category, whole = false) {
         const result = {
             target, translation: target, status: 'untranslated',      // 주(直) 번역 결과
             totalStatus: 'untranslated' // 집계 결과(최외곽에만 남김)
@@ -74,7 +74,7 @@ export default class Translator {
 
         /* 1. O(1) 완전 일치(raw) 매치 */
         const rawMatcher = cat.rawMap[target];
-        if (rawMatcher) {
+        if (rawMatcher && (!whole || typeof rawMatcher.replaceValue === 'string' || rawMatcher.replaceValue?.[language] != null)) {
             if (this.debug) {
                 result.matcher = rawMatcher;
             }
@@ -88,16 +88,22 @@ export default class Translator {
         /* 2. 정규식 매치 순회 */
         let translations = [];        // 하위 번역 모음(여기엔 totalStatus 제거본만 저장)
         for (const matcher of cat.matchers) {
-            const matchResults = target.match(matcher.regexp);
+            let regexp = matcher.regexp;
+            if (whole) {
+                if (typeof matcher.replaceValue !== 'string' && matcher.replaceValue?.[language] == null) continue;
+                matcher.wholeRegexp ??= new RegExp(`^(?:${regexp.source})(?![\\s\\S])`, regexp.flags.replace(/[gy]/g, ''));
+                regexp = matcher.wholeRegexp;
+            }
+            const matchResults = target.match(regexp);
 
-            if (!matchResults) continue;
+            if (!matchResults || (whole && matchResults[0] !== target)) continue;
             if (this.debug) {
                 result.matcher = matcher;
             }
 
             const baseReplace = typeof matcher.replaceValue === 'string' ? matcher.replaceValue : matcher.replaceValue?.[language] ?? target;
 
-            let replaced = target.replace(matcher.regexp, baseReplace);
+            let replaced = target.replace(regexp, baseReplace);
 
             /* ── 캡처 그룹별 재귀 번역 ───────────────────── */
             for (let i = 1; i < matchResults.length; i++) {

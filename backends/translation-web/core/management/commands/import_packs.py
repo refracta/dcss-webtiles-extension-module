@@ -77,7 +77,7 @@ class Command(BaseCommand):
             if data is None:
                 continue
 
-            source = f.stem                      # 파일 이름이 source
+            source = f.stem.replace("%7C", "|")                      # 파일 이름이 source
             recs   = data if isinstance(data, list) else data.get("messages", [])
 
             # 이미 존재하는 content 값 미리 조회

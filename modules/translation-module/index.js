@@ -301,33 +301,9 @@ export default class TranslationModule {
                             console.log(`[TranslationModule] Matchers file loaded (${this.matchers.length}):`, this.matchers);
                         }
                         this.translator = new Translator(this.matchers, DataManager.functions, this.config.translationDebug);
-                        IOHook.handle_message.before.addHandler('translation-handler', (data) => {
-
-                            if (this.config.translationDebug) {
-                                console.log('[TranslationModule] data received:', JSON.parse(JSON.stringify(data)));
-                            }
-                            for (const key in DataManager.processors) {
-                                const {match, extract, restore} = DataManager.processors[key];
-                                if (match(data)) {
-                                    const list = extract(data);
-                                    const translatedList = list.map((unitText) => {
-                                        try {
-                                            return this.translator.translate(unitText, this.config.translationLanguage, key)
-                                        } catch (e) {
-                                            if (this.config.translationDebug) {
-                                                console.error(`[TranslationModule] ErrorKey: ${JSON.stringify(key)}, ErrorText: ${JSON.stringify(unitText)}`);
-                                            }
-                                            throw e;
-                                        }
-                                    });
-                                    if (this.config.translationDebug) {
-                                        for (let i = 0; i < list.length; i++) {
-                                            console.log(`%c<${key} [${i}]:ORIGINAL>%c\n${list[i]}\n%c<${key} [${i}]:TRANSLATED>%c\n${translatedList[i].translation}\n%c<${key} [${i}]:RESULT>%c\n%o\n${JSON.stringify(translatedList[i], null, 4)}\nhttps://translation.nemelex.cards/admin/core/matcher/add/?category=${encodeURIComponent(key)}&raw=${encodeURIComponent(list[i])}&priority=0`, 'font-weight: bold; color: red', '', 'font-weight: bold; color: blue', '', 'font-weight: bold; color: grey', '', translatedList[i]);
-                                        }
-                                    }
-                                    restore(data, translatedList.map(result => result.translation));
-                                }
-                            }
+                        let plan = DataManager.translationPlan(this.translator.categories, this.config.translationDebug);
+                        IOHook.handle_message.before.addHandler('translation-handler', data => {
+                            DataManager.translatePacket(data, plan, this.translator, this.config.translationLanguage, this.config.translationDebug);
                         });
                         this.sendMessage(`<cyan>[TranslationModule]</cyan> ${matchers.length} matcher data loaded successfully. (${new Date(time).toLocaleString()}) / Thanks to ${messages[0]}`)
                         if (this.config.language && this.config.language !== 'en') {
@@ -356,6 +332,7 @@ export default class TranslationModule {
                                     }).then((r) => r.json());
                                     this.matchers = matchers;
                                     this.translator = new Translator(this.matchers, DataManager.functions, this.config.translationDebug);
+                                    plan = DataManager.translationPlan(this.translator.categories, true);
                                     this.sendMessage(`<cyan>[TranslationModule]</cyan> DebugAutoReload: ${matchers.length} matcher data loaded successfully. (${new Date(time).toLocaleString()})`);
                                     if (this.debugAutoReloadCallback) {
                                         try {

@@ -1,3 +1,5 @@
+import {applyListOperators, listOperators} from "./list-operators.js";
+
 export default class DataManager {
     /* ---------- 공통 유틸 ---------- */
     /** `<tag>`를 보존하면서 텍스트 토큰화 */
@@ -23,7 +25,8 @@ export default class DataManager {
     /* ---------- DSL 파서 ---------- */
     static parseSpec = (spec) => {
         const [head, tail] = spec.split("@");
-        const [pathPart, option] = tail.split("#");
+        const [source, ...operators] = tail.split("|");
+        const [pathPart, option] = source.split("#");
 
         const path = pathPart.split(".").map((seg) => {
             if (seg.endsWith("[]"))   // 원본 배열
@@ -33,12 +36,15 @@ export default class DataManager {
             return {key: seg, isArray: false, isObjArray: false};
         });
 
-        return {msgType: head, path, option: option ?? null};
+        return {msgType: head, path, option: option ?? null, operators};
     };
 
     /* ---------- 값 수집 ---------- */
-    static collectValues = (obj, path, res = []) => {
-        if (!obj) return res;
+    static collectValues = (obj, path, res = [], keepGaps = false) => {
+        if (obj == null) {
+            if (keepGaps) res.push(undefined);
+            return res;
+        }
         const [{key, isArray, isObjArray}, ...rest] = path;
 
         const nodes = isArray
@@ -49,8 +55,8 @@ export default class DataManager {
 
         nodes.forEach((node) =>
             rest.length
-                ? DataManager.collectValues(node, rest, res)
-                : node !== undefined && res.push(node)
+                ? DataManager.collectValues(node, rest, res, keepGaps)
+                : (node != null || keepGaps) && res.push(node ?? undefined)
         );
         return res;
     };
@@ -140,19 +146,77 @@ export default class DataManager {
             restore: (original, next) => {
                 if (typeof original !== "string") return original;
 
-                const parts = original.split("\n");          // 줄 개수 파악
-                const rebuilt = parts.map(() => next()).join("\n");
-
-                // 원본이 마지막에 개행을 갖고 있었다면 그대로 유지
-                return original.endsWith("\n") ? rebuilt + "\n" : rebuilt;
+                return original.split("\n").map(() => next()).filter(line => line !== null).join("\n");
             },
         },
         // 추가 훅은 여기에...
     };
 
+    static applyOperators(spec, list, data, translate) {
+        const {option, operators} = DataManager.parseSpec(spec);
+        // Hotkeys and headings delimit independent WebTiles menu entries.
+        const menuRows = /^(?:menu|update_menu_items)@items\[\]\.text\|/.test(spec) ? data.items : null;
+        return applyListOperators(operators, list, {
+            translate, lineField: option === "lines",
+            beginsEntry: i => menuRows?.[i]?.hotkeys?.length > 0 || menuRows?.[i]?.level < 2,
+            history: data.type === "formatted-scroller" && data.tag === "" && data.start_at_end
+        });
+    }
+
+    static translationPlan(categories, debug = false) {
+        const pipelineKeys = new Set(Object.keys(categories).filter(key => key.includes("|") && key.includes("@")));
+        if (debug) {
+            for (const base of ["ui-push@text#lines", "menu@items[].text", "update_menu_items@items[].text",
+                "ui-push@status#lines", "ui-push@body#lines", "ui-push@desc#lines", "ui-push@prompt#lines"]) {
+                pipelineKeys.add(base + "|merge");
+            }
+        }
+        // Check joined English units before legacy matchers translate their fragments.
+        const plan = [];
+        for (const key of pipelineKeys) {
+            const {option, operators} = DataManager.parseSpec(key);
+            if (option && !Object.hasOwn(DataManager.optionHooks, option)) continue;
+            if (operators.every(name => Object.hasOwn(listOperators, name))) {
+                plan.push({key, processor: DataManager.makeProcessor(key), pipeline: true});
+            }
+        }
+        for (const [key, processor] of Object.entries(DataManager.processors)) {
+            if (debug || Object.hasOwn(categories, key)) plan.push({key, processor});
+        }
+        return plan;
+    }
+
+    static translatePacket(data, plan, translator, language, debug = false) {
+        for (const {key, processor, pipeline} of plan) {
+            if (!processor.match(data)) continue;
+            const list = processor.extract(data);
+            const translate = text => {
+                const result = translator.translate(text, language, key, !!pipeline);
+                if (debug) {
+                    const params = new URLSearchParams({category: key, raw: text, priority: '0'});
+                    console.log(`[TranslationModule] ${key}`, result,
+                        `https://translation.nemelex.cards/admin/core/matcher/add/?${params}`);
+                }
+                return result;
+            };
+            let values;
+            if (pipeline) {
+                values = list.slice();
+                for (const unit of DataManager.applyOperators(key, list, data, translate)) {
+                    if (!unit.values) continue;
+                    for (let i = unit.start; i <= unit.end; i++) values[i] = unit.values[i - unit.start] ?? null;
+                }
+            } else {
+                values = list.map(text => translate(text).translation);
+            }
+            if (values.some((value, i) => value !== list[i])) processor.restore(data, values.filter((_, i) => list[i] !== undefined));
+        }
+        return data;
+    }
+
     /* ---------- 프로세서 팩토리 ---------- */
     static makeProcessor = (spec) => {
-        const {msgType, path, option} = DataManager.parseSpec(spec);
+        const {msgType, path, option, operators} = DataManager.parseSpec(spec);
         const hook = DataManager.optionHooks[option] ?? null;
 
         return {
@@ -161,8 +225,8 @@ export default class DataManager {
                 DataManager.collectValues(d, path).some((v) => v != null),
 
             extract: (d) => {
-                const vals = DataManager.collectValues(d, path);
-                return hook ? vals.flatMap((v) => hook.extract(v)) : vals;
+                const vals = DataManager.collectValues(d, path, [], operators.length > 0);
+                return hook ? vals.flatMap(v => v === undefined ? [undefined] : hook.extract(v)) : vals;
             },
 
             restore: (d, arr, useClone = false) => {

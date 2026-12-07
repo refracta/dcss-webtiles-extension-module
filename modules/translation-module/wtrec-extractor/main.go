@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"unicode"
 )
 
 /* ─────────── A. 경로 설정 ─────────── */
@@ -29,7 +30,9 @@ const (
 
 var invalid = regexp.MustCompile(`[<>:"/\\|?*]`)
 
-func safeName(s string) string { return invalid.ReplaceAllString(s, "_") }
+func safeName(s string) string {
+	return invalid.ReplaceAllString(strings.ReplaceAll(s, "|", "%7C"), "_")
+}
 
 // HTML 태그 제거용 간단 토크나이저
 var tagRE = regexp.MustCompile(`</?[a-z]+>`)
@@ -87,6 +90,88 @@ var (
 	}
 )
 
+// Match DWEM's displayed columns, not the bytes in a colour-marked WebTiles row.
+var colourOrEscape = regexp.MustCompile(`<<|</?[\w-]*>`)
+var turnFrame = regexp.MustCompile(`^(<lightgrey>[ _]<lightgrey>)(.*)<lightgrey>$`)
+var colour = regexp.MustCompile(`</?\w+>`)
+
+func visible(s string) string {
+	return colourOrEscape.ReplaceAllStringFunc(s, func(tag string) string {
+		if tag == "<<" {
+			return "<"
+		}
+		return ""
+	})
+}
+
+func columns(s string) int {
+	n := 0
+	for _, ch := range s {
+		switch {
+		case unicode.Is(unicode.M, ch) || unicode.Is(unicode.Cf, ch) || unicode.IsControl(ch):
+		case unicode.In(ch, unicode.Han, unicode.Hangul, unicode.Hiragana, unicode.Katakana) ||
+			ch >= 0x3000 && ch <= 0x303f || ch >= 0xff01 && ch <= 0xff60 ||
+			ch >= 0x1f300 && ch <= 0x1faff:
+			n += 2
+		default:
+			n++
+		}
+	}
+	return n
+}
+
+func mergedUnits(units []string, history bool, menu []any) []string {
+	type row struct {
+		text           string
+		width, first   int
+		frame, turnEnd bool
+	}
+	rows := make([]row, len(units))
+	for i, s := range units {
+		r := row{text: s, width: columns(visible(s))}
+		if history {
+			if m := turnFrame.FindStringSubmatch(s); m != nil {
+				r.text, r.frame, r.turnEnd = m[2], true, strings.Contains(m[1], "_")
+			}
+		}
+		if words := strings.Fields(visible(r.text)); len(words) > 0 {
+			r.first = columns(words[0])
+		}
+		rows[i] = r
+	}
+	var out []string
+	for i, r := range rows {
+		if r.first == 0 {
+			continue
+		}
+		text := r.text
+		for j := i + 1; j < len(rows); j++ {
+			prev, next := rows[j-1], rows[j]
+			if j < len(menu) {
+				item, _ := menu[j].(map[string]any)
+				keys, _ := item["hotkeys"].([]any)
+				level, hasLevel := item["level"].(float64)
+				if len(keys) > 0 || hasLevel && level < 2 {
+					break
+				}
+			}
+			if prev.turnEnd || next.first == 0 || prev.width+1+next.first < 80 {
+				break
+			}
+			part := strings.TrimLeftFunc(next.text, unicode.IsSpace)
+			if next.frame {
+				tags := colour.FindAllString(text, -1)
+				if len(tags) > 0 && !strings.HasPrefix(tags[len(tags)-1], "</") {
+					part = strings.TrimPrefix(part, tags[len(tags)-1])
+				}
+			}
+			text = strings.TrimRightFunc(text, unicode.IsSpace) + " " + part
+			out = append(out, text)
+		}
+	}
+	return out
+}
+
 /* ---- 2) DSL 파서 ---- */
 
 func parseSpec(spec string) (msgType string, path []pathSeg, option string) {
@@ -115,7 +200,7 @@ func parseSpec(spec string) (msgType string, path []pathSeg, option string) {
 
 func collectValues(node any, path []pathSeg) []any {
 	if node == nil {
-		return nil
+		return []any{nil}
 	}
 	if len(path) == 0 {
 		return []any{node}
@@ -128,7 +213,7 @@ func collectValues(node any, path []pathSeg) []any {
 	}
 	child, ok := m[seg.key]
 	if !ok {
-		return nil
+		return []any{nil}
 	}
 
 	var nextNodes []any
@@ -157,7 +242,8 @@ func collectValues(node any, path []pathSeg) []any {
 /* ---- 4) Processor 팩토리 ---- */
 
 func makeProcessor(spec string) processor {
-	msgType, path, option := parseSpec(spec)
+	base, operator, _ := strings.Cut(spec, "|")
+	msgType, path, option := parseSpec(base)
 	hook := hooks[option]
 
 	return processor{
@@ -178,7 +264,16 @@ func makeProcessor(spec string) processor {
 					} else {
 						out = append(out, s)
 					}
+				} else if operator != "" {
+					out = append(out, "")
 				}
+			}
+			if operator == "merge" {
+				var menu []any
+				if base == "menu@items[].text" || base == "update_menu_items@items[].text" {
+					menu, _ = m["items"].([]any)
+				}
+				return mergedUnits(out, m["type"] == "formatted-scroller" && m["tag"] == "" && m["start_at_end"] == true, menu)
 			}
 			return out
 		},
@@ -189,6 +284,8 @@ func makeProcessor(spec string) processor {
 
 func processors() []processor {
 	specs := []string{
+		"ui-push@text#lines|merge", "menu@items[].text|merge", "update_menu_items@items[].text|merge",
+		"ui-push@body#lines|merge", "ui-push@desc#lines|merge", "ui-push@status#lines|merge", "ui-push@prompt#lines|merge",
 		"game_ended@message",
 		"map@cells[].mon.name",
 		"map@cells[].mon.plural",
