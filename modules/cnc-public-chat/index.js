@@ -1,6 +1,3 @@
-// import gifshot from 'https://cdn.skypack.dev/gifshot@0.4.5';
-import gifshot from 'https://cdn.skypack.dev/gifshot@latest';
-
 export default class CNCPublicChat {
     static name = 'CNCPublicChat';
     static version = '0.1';
@@ -267,36 +264,6 @@ export default class CNCPublicChat {
             if (data.msg === 'lobby_entry' && data.username === this.botName) {
                 return true;
             }
-        });
-
-
-        CommandManager.addCommand('/gif', ['integer?'], async (los = 7) => {
-            const {CNCChat} = DWEM.Modules;
-
-            // Check if we have the required modules
-            if (!CNCChat) {
-                console.error('CNCChat module not found');
-                return;
-            }
-
-            try {
-                // Generate GIF using CNCChat API
-                const gifBlob = await CNCChat.API.generateGif(los);
-
-                // Upload using CNCChat API and send via our socket
-                const {url} = await CNCChat.API.upload({
-                    file: gifBlob,
-                    type: 'game',
-                }).then((r) => r.json());
-
-                this.socket.send(JSON.stringify({msg: 'chat_msg', text: url}));
-            } catch (error) {
-                console.error('Error during GIF generation:', error);
-            }
-        }, {
-            module: CNCPublicChat.name,
-            description: 'Capture game to GIF with stored game states',
-            argDescriptions: ['los (line of sight radius, default: 7)']
         });
 
         const captureGame = async (los = 7) => {
