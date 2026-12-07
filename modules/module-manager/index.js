@@ -54,6 +54,18 @@ const style = `
     .info p:not(:empty) { margin-top: 10px; }
     .info dt { margin: 14px 0 3px; color: #bbb; }
     .info dd, .info p { overflow-wrap: anywhere; }
+    .readme { margin-top: 16px; border-top: 1px solid #53432d; }
+    .readme h4 { margin: 12px 0 6px; font-size: .875em; color: #bbb; }
+    .readme-body { overflow-wrap: anywhere; }
+    .readme-body :is(h1, h2, h3) { margin: 1em 0 .4em; font-size: 1.05em; }
+    .readme-body > :first-child { margin-top: 0; }
+    .readme-body :is(ul, ol) { padding-left: 1.6em; }
+    .readme-body pre { overflow-x: auto; padding: 8px; background: #1b1b1b; }
+    .readme-body code { font-family: inherit; color: #ffdf87; }
+    .readme-body pre code { color: inherit; }
+    .readme-body img { max-width: 100%; height: auto; }
+    .readme-body table { display: block; overflow-x: auto; border-collapse: collapse; }
+    .readme-body :is(th, td) { border: 1px solid #53432d; padding: 3px 6px; }
     .empty { color: #ccc; padding: 8px; }
     footer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-top: 10px; }
     .message { flex: 1 1 200px; color: #ccc; font-size: .875em; }
@@ -69,11 +81,46 @@ const style = `
     }
 `;
 
+async function loadReadme(url) {
+    const response = await fetch(url);
+    if (response.status === 404 || response.status === 410) {
+        return null;
+    }
+    if (!response.ok) {
+        throw new Error(`README request failed (${response.status})`);
+    }
+    if (response.headers.get('Content-Type')?.startsWith('text/html')) {
+        return null;
+    }
+    const markdown = await response.text();
+    const template = document.createElement('template');
+    try {
+        const {default: MarkdownIt} = await import('https://cdn.jsdelivr.net/npm/markdown-it@15.0.3/+esm');
+        template.innerHTML = new MarkdownIt({html: false}).render(markdown);
+        for (const link of template.content.querySelectorAll('a[href]')) {
+            link.href = new URL(link.getAttribute('href'), response.url).href;
+            link.target = '_blank';
+            link.rel = 'noopener noreferrer';
+        }
+        for (const img of template.content.querySelectorAll('img[src]')) {
+            img.src = new URL(img.getAttribute('src'), response.url).href;
+            img.loading = 'lazy';
+        }
+    } catch {
+        const pre = document.createElement('pre');
+        pre.textContent = markdown;
+        template.content.replaceChildren(pre);
+    }
+    return template.content;
+}
+
 export default class ModuleManager {
     static name = 'ModuleManager';
     static version = '1.0';
     static dependencies = [];
     static description = 'Manage which DWEM modules start when Webtiles loads.';
+
+    readmes = new Map();
 
     onLoad() {
         this.content = document.createElement('div');
@@ -98,6 +145,10 @@ export default class ModuleManager {
                         <p class="description"></p><p class="reason"></p>
                         <dl><dt>Dependencies</dt><dd class="dependencies"></dd>
                             <dt>Entrypoint</dt><dd><a class="entrypoint"></a></dd></dl>
+                        <section class="readme" aria-label="README" hidden>
+                            <h4><a target="_blank" rel="noopener noreferrer">README.md</a></h4>
+                            <div class="readme-body"></div>
+                        </section>
                     </section>
                 </div>
                 <footer>
@@ -236,6 +287,7 @@ export default class ModuleManager {
     }
 
     showDetails(module) {
+        const changed = module !== this.selected;
         const previous = this.rows.get(this.selected);
         previous?.removeAttribute('data-selected');
         previous?.querySelector('.inspect').removeAttribute('aria-current');
@@ -257,5 +309,41 @@ export default class ModuleManager {
         link.href = new URL(module.path, DWEM.Entrypoint).href;
         link.textContent = module.path;
         link.title = link.href;
+        if (changed) {
+            info.scrollTop = 0;
+            this.showReadme(module, link);
+        }
+    }
+
+    async showReadme(module, entrypoint) {
+        const section = this.shadow.querySelector('.readme');
+        section.hidden = true;
+        if (!['http:', 'https:'].includes(entrypoint.protocol)) {
+            return;
+        }
+        const url = new URL('README.md', entrypoint.href).href;
+        section.querySelector('a').href = url;
+        const body = section.querySelector('.readme-body');
+        let request = this.readmes.get(url);
+        if (!request) {
+            request = loadReadme(url);
+            this.readmes.set(url, request);
+        }
+        try {
+            const content = await request;
+            if (!content || this.selected !== module) {
+                return;
+            }
+            body.replaceChildren(content.cloneNode(true));
+        } catch {
+            if (this.readmes.get(url) === request) {
+                this.readmes.delete(url);
+            }
+            if (this.selected !== module) {
+                return;
+            }
+            body.textContent = 'Could not load README.md.';
+        }
+        section.hidden = false;
     }
 }
