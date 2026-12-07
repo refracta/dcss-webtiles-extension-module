@@ -18,43 +18,55 @@ const style = `
     }
     dialog[open] { display: flex; flex-direction: column; }
     dialog::backdrop { background: rgba(0, 0, 0, .65); }
-    header { margin-bottom: 8px; }
-    h2 { margin: 0; font-size: 18px; }
+    header { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+    h2, h3, p, dl, dd { margin: 0; }
+    h2 { font-size: 18px; }
+    h3 { font-size: 1em; overflow-wrap: anywhere; }
     a { color: inherit; }
-    .project-link { text-decoration: none; }
-    .project-link:hover { text-decoration: underline; }
-    header p { margin: 4px 0 0; color: #ccc; }
-    .module-list { overflow-y: auto; }
-    .row {
-        display: grid;
-        grid-template-columns: auto minmax(0, 1fr);
-        align-items: start;
-        gap: 8px;
-        padding: 10px;
-        margin: 5px 0;
-        background: #333;
-        overflow-wrap: anywhere;
+    .project-link { color: #ccc; font-size: .875em; }
+    .filters { display: flex; flex-wrap: wrap; gap: 12px; margin: 12px 0 8px; }
+    button { font: inherit; cursor: pointer; }
+    .filters button, .inspect {
+        border: 0; background: transparent; color: inherit; text-align: left; padding: 0;
     }
-    input { margin: .2em 0 0; accent-color: #7d623c; }
-    summary { cursor: pointer; }
-    .status { color: #ccc; font-size: .875em; }
-    .status:not(:empty) { margin-left: 1em; }
-    [data-pending] .status, .changes { color: #ffdf87; }
-    .dependencies:empty, .description:empty { display: none; }
-    footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; padding-top: 10px; }
-    .changes:not(:empty) { flex-basis: 100%; text-align: center; }
-    .changes:empty { display: none; }
-    button {
-        padding: 6px 16px;
-        border: 1px solid #7d623c;
-        background: #7d623c;
-        color: #fff;
-        font: inherit;
-        cursor: pointer;
+    .filters button { color: #bbb; border-bottom: 2px solid transparent; }
+    .filters button[aria-pressed=true] { color: #ffdf87; border-color: #7d623c; }
+    .filters button:hover, .inspect:hover { text-decoration: underline; }
+    .panes {
+        display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+        min-height: 0; border-block: 1px solid #7d623c;
     }
-    button:hover:enabled { border-color: #fff; }
+    .module-list, .info { overflow: auto; min-width: 0; }
+    .module-list { padding: 4px 8px 4px 0; }
+    .row:not([hidden]) {
+        display: grid; grid-template-columns: auto minmax(0, 1fr) auto;
+        align-items: center; gap: 8px; padding: 3px 8px;
+        border-inline-start: 3px solid transparent;
+    }
+    .row:nth-of-type(even) { background: #1b1b1b; }
+    .row[data-selected] { border-color: #c69b58; background: #333; }
+    input { accent-color: #7d623c; margin: 0; }
+    .inspect { overflow-wrap: anywhere; padding-block: 1px; }
+    .flag { font-size: .875em; color: #bdbdbd; }
+    [data-pending] .flag, .changes, .reason { color: #ffdf87; }
+    .info { border-inline-start: 1px solid #53432d; padding: 12px 16px; }
+    .version { color: #bbb; font-weight: normal; }
+    .info p:not(:empty) { margin-top: 10px; }
+    .info dt { margin: 14px 0 3px; color: #bbb; }
+    .info dd, .info p { overflow-wrap: anywhere; }
+    .empty { color: #ccc; padding: 8px; }
+    footer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-top: 10px; }
+    .message { flex: 1 1 200px; color: #ccc; font-size: .875em; }
+    .message.changes { color: #ffdf87; }
+    footer button { padding: 5px 14px; border: 1px solid #7d623c; background: #7d623c; color: #fff; }
+    footer button:hover:enabled { border-color: #fff; }
     button:disabled { background: #292624; color: #aaa; border-color: #514638; cursor: default; }
     :focus-visible { outline: 1px solid #ffdf87; outline-offset: 1px; }
+    @media (max-width: 700px) {
+        .panes { display: flex; flex-direction: column; overflow: auto; }
+        .module-list { max-height: 35vh; flex: 0 0 auto; padding-right: 0; }
+        .info { overflow: visible; border: 0; border-top: 1px solid #53432d; padding: 10px 4px; }
+    }
 `;
 
 export default class ModuleManager {
@@ -71,12 +83,25 @@ export default class ModuleManager {
             <style>${style}</style>
             <dialog aria-labelledby="manager-title">
                 <header>
-                    <h2 id="manager-title"><a class="project-link" href="https://github.com/refracta/dcss-webtiles-extension-module" target="_blank" rel="noopener"></a> · Module Manager</h2>
-                    <p>Changes are saved automatically and take effect on reload.</p>
+                    <h2 id="manager-title">Module Manager</h2>
+                    <a class="project-link" href="https://github.com/refracta/dcss-webtiles-extension-module" target="_blank" rel="noopener"></a>
                 </header>
-                <div class="module-list"></div>
+                <div class="filters" role="group" aria-label="Filter modules">
+                    <button type="button" data-filter="all">All (<span></span>)</button>
+                    <button type="button" data-filter="off">Off (<span></span>)</button>
+                    <button type="button" data-filter="pending">Changes (<span></span>)</button>
+                </div>
+                <div class="panes">
+                    <div class="module-list"></div>
+                    <section class="info" aria-labelledby="module-name">
+                        <h3 id="module-name"><span class="name"></span><span class="version"></span></h3>
+                        <p class="description"></p><p class="reason"></p>
+                        <dl><dt>Dependencies</dt><dd class="dependencies"></dd>
+                            <dt>Entrypoint</dt><dd><a class="entrypoint"></a></dd></dl>
+                    </section>
+                </div>
                 <footer>
-                    <span class="changes" role="status"></span>
+                    <span class="message" role="status"></span>
                     <button class="close-button" type="button">Close</button>
                     <button class="reload-button" type="button">Reload now</button>
                 </footer>
@@ -86,6 +111,14 @@ export default class ModuleManager {
         this.shadow.querySelector('.project-link').textContent = `DWEM v${DWEM.Config.Version}`;
         this.shadow.querySelector('.close-button').onclick = () => this.toggle(false);
         this.shadow.querySelector('.reload-button').onclick = () => location.reload();
+        this.filter = 'all';
+        this.filters = this.shadow.querySelectorAll('[data-filter]');
+        for (const button of this.filters) {
+            button.onclick = () => {
+                this.filter = button.dataset.filter;
+                this.updateStatus();
+            };
+        }
         this.container.addEventListener('click', event => {
             if (event.target === this.container) {
                 const rect = this.container.getBoundingClientRect();
@@ -95,12 +128,13 @@ export default class ModuleManager {
                 }
             }
         });
-        document.addEventListener('keydown', event => {
-            if (event.ctrlKey && event.key === 'F12') {
+        window.addEventListener('keydown', event => {
+            if ((event.ctrlKey && event.key === 'F12') || (this.container.open && event.key === 'Escape')) {
                 event.preventDefault();
+                event.stopPropagation();
                 this.toggle();
             }
-        });
+        }, true);
     }
 
     toggle(forceState = !this.container.open) {
@@ -116,28 +150,19 @@ export default class ModuleManager {
         const list = this.shadow.querySelector('.module-list');
         list.replaceChildren();
         this.rows = new Map();
-        for (const module of DWEM.ModuleClasses) {
+        const modules = [...DWEM.ModuleClasses].sort((a, b) => a.name.localeCompare(b.name));
+        for (const module of modules) {
             const row = document.createElement('div');
             row.className = 'row';
-            row.innerHTML = `
-                <input type="checkbox">
-                <details open>
-                    <summary><strong class="name"></strong><span class="status"></span></summary>
-                    <div class="dependencies"></div>
-                    <div class="description"></div>
-                    <div>Entrypoint: <a class="entrypoint"></a></div>
-                </details>`;
-            row.querySelector('.name').textContent = module.identifier;
-            row.querySelector('.description').textContent = module.description ? `Description: ${module.description}` : '';
-            row.querySelector('.dependencies').textContent = module.dependencies.length
-                ? `Dependencies: ${module.dependencies.join(', ')}` : '';
-            const link = row.querySelector('.entrypoint');
-            link.href = new URL(module.path, DWEM.Entrypoint).href;
-            link.textContent = module.path;
-            link.title = link.href;
-            if (module.onMMMClicked && DWEM.Modules[module.name]) {
-                row.querySelector('summary').onclick = () => module.onMMMClicked();
-            }
+            row.innerHTML = '<input type="checkbox"><button type="button" class="inspect"></button><span class="flag"></span>';
+            const inspect = row.querySelector('.inspect');
+            inspect.textContent = module.name;
+            inspect.onclick = () => {
+                this.showDetails(module);
+                if (DWEM.Modules[module.name]) {
+                    module.onMMMClicked?.();
+                }
+            };
             const checkbox = row.querySelector('input');
             checkbox.setAttribute('aria-label', `Enable ${module.name}`);
             checkbox.disabled = module.name === ModuleManager.name;
@@ -150,39 +175,87 @@ export default class ModuleManager {
                     disabled.add(module.path);
                 }
                 DWEM.Config = {...config, DisabledModules: [...disabled]};
-                this.updateStatus();
+                this.updateStatus(module);
             };
-            list.append(row);
             this.rows.set(module, row);
+            list.append(row);
         }
+        this.empty = document.createElement('p');
+        this.empty.className = 'empty';
+        list.append(this.empty);
         this.updateStatus();
     }
 
-    updateStatus() {
+    updateStatus(preferred = this.selected) {
         const disabled = new Set(DWEM.Config.DisabledModules);
         const active = new Set(DWEM.getActiveModuleClasses(disabled));
         const available = new Set([...active].flatMap(module => [module.name, module.identifier]));
-        let changes = 0;
+        const counts = {all: this.rows.size, off: this.rows.size - active.size, pending: 0};
+        let firstVisible;
+        let focusMoved = false;
         for (const [module, row] of this.rows) {
-            const loaded = Object.hasOwn(DWEM.Modules, module.name);
             const enabled = !disabled.has(module.path) || module.name === ModuleManager.name;
             const next = active.has(module);
-            const pending = loaded !== next;
+            const pending = Object.hasOwn(DWEM.Modules, module.name) !== next;
             row.querySelector('input').checked = enabled;
             row.toggleAttribute('data-pending', pending);
-            let status = next ? '' : 'Disabled';
+            let status = next ? '' : (enabled ? 'Blocked' : 'Off');
             if (pending) {
-                changes++;
-                status = next ? 'On after reload' : 'Off after reload';
+                counts.pending++;
+                status = next ? 'Off → On' : 'On → Off';
             }
-            if (enabled && !next) {
-                const missing = module.dependencies.filter(dep => !available.has(dep));
-                status += ` · Needs ${missing.join(', ')}`;
+            row.querySelector('.flag').textContent = module.name === ModuleManager.name ? 'Always on' : status;
+            const missing = module.dependencies.filter(dep => !available.has(dep));
+            row.dataset.reason = enabled && missing.length ? `Needs ${missing.join(', ')} to start.` : '';
+            const hidden = (this.filter === 'off' && next) || (this.filter === 'pending' && !pending);
+            if (hidden && row.contains(this.shadow.activeElement)) {
+                focusMoved = true;
             }
-            row.querySelector('.status').textContent = module.name === ModuleManager.name ? 'Always on' : status;
+            row.hidden = hidden;
+            if (!hidden) {
+                firstVisible ??= module;
+            }
         }
-        this.shadow.querySelector('.reload-button').disabled = changes === 0;
-        this.shadow.querySelector('.changes').textContent = changes
-            ? `${changes} module${changes === 1 ? '' : 's'} will change on reload.` : '';
+        for (const button of this.filters) {
+            button.setAttribute('aria-pressed', String(this.filter === button.dataset.filter));
+            button.querySelector('span').textContent = counts[button.dataset.filter];
+        }
+        this.empty.hidden = !!firstVisible;
+        this.empty.textContent = this.filter === 'off' ? 'No modules are off.' : 'No pending changes.';
+        this.showDetails(this.rows.get(preferred)?.hidden === false ? preferred : firstVisible);
+        if (focusMoved) {
+            const target = this.rows.get(this.selected)?.querySelector('.inspect') ?? this.shadow.querySelector('[aria-pressed=true]');
+            target.focus();
+        }
+        this.shadow.querySelector('.reload-button').disabled = counts.pending === 0;
+        const message = this.shadow.querySelector('.message');
+        message.classList.toggle('changes', counts.pending > 0);
+        message.textContent = counts.pending
+            ? `${counts.pending} module${counts.pending === 1 ? '' : 's'} will change on reload.`
+            : 'Selections are saved automatically and apply on reload.';
+    }
+
+    showDetails(module) {
+        const previous = this.rows.get(this.selected);
+        previous?.removeAttribute('data-selected');
+        previous?.querySelector('.inspect').removeAttribute('aria-current');
+        this.selected = module;
+        const info = this.shadow.querySelector('.info');
+        info.hidden = !module;
+        if (!module) {
+            return;
+        }
+        const row = this.rows.get(module);
+        row.setAttribute('data-selected', '');
+        row.querySelector('.inspect').setAttribute('aria-current', 'true');
+        info.querySelector('.name').textContent = module.name;
+        info.querySelector('.version').textContent = `:${module.version}`;
+        info.querySelector('.description').textContent = module.description ?? '';
+        info.querySelector('.reason').textContent = row.dataset.reason;
+        info.querySelector('.dependencies').textContent = module.dependencies.join(', ') || 'None';
+        const link = info.querySelector('.entrypoint');
+        link.href = new URL(module.path, DWEM.Entrypoint).href;
+        link.textContent = module.path;
+        link.title = link.href;
     }
 }
