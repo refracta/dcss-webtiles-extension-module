@@ -19,12 +19,8 @@ steps are for using DWEM on servers where it is not yet applied.
 The default loading modules include ModuleManager. To check if DWEM has loaded correctly, you can press Ctrl + F12 (toggle) to view the Module Manager UI.
 ## Custom module loading
 
-After installation, you can uncomment the following section of the script and enter the URLs of the desired module
-scripts to load the modules you want.
-
-```js
-// localStorage.DWEM_MODULES = JSON.stringify(['https://example.org/module.js', ...]);
-```
+Press **Ctrl+F12** to open Module Manager. Enter the URL of a module you trust, choose **Add module**, then **Reload now**.
+To remove it, select it in the list, choose **Remove module**, and reload.
 
 If no additional modifications are made, the utility modules posted in this repository, excluding the CNC
 server-specific modules, will be loaded by [default](https://github.com/refracta/dcss-webtiles-extension-module/blob/main/loader/dwem-base-loader.js#L81).

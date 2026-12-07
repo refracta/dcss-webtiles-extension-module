@@ -6,7 +6,8 @@ const style = `
         box-sizing: border-box;
         width: calc(100% - 2 * var(--margin));
         max-width: none;
-        max-height: calc(100% - 2 * var(--margin));
+        height: calc(100% - 2 * var(--margin));
+        max-height: none;
         margin: 0;
         padding: min(20px, 3vw);
         border: 1px solid #000;
@@ -28,7 +29,11 @@ const style = `
     .project-link { color: #ccc; }
     .update-button { border: 1px solid #7d623c; background: transparent; color: #ffdf87; padding: 2px 6px; }
     .update-button:hover:enabled { border-color: #ffdf87; }
-    .filters { display: flex; flex-wrap: wrap; gap: 12px; margin: 12px 0 8px; }
+    .toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin: 12px 0 8px; }
+    .filters { display: flex; flex-wrap: wrap; gap: 12px; }
+    .add-module { display: flex; gap: 4px; max-width: 100%; }
+    .add-module input { min-width: 0; background: #1b1b1b; color: #fff; border: 1px solid #7d623c; font: inherit; padding: 2px 5px; }
+    .add-module button, .remove-module { border: 1px solid #7d623c; background: transparent; color: #ffdf87; }
     button { font: inherit; cursor: pointer; }
     .filters button, .inspect {
         border: 0; background: transparent; color: inherit; text-align: left; padding: 0;
@@ -38,9 +43,9 @@ const style = `
     .filters button:hover, .inspect:hover { text-decoration: underline; }
     .panes {
         display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
-        min-height: 0; border-block: 1px solid #7d623c;
+        flex: 1; min-height: 0; border-block: 1px solid #7d623c;
     }
-    .module-list, .info { overflow: auto; min-width: 0; }
+    .module-list, .info { overflow: auto; min-width: 0; min-height: 0; }
     .module-list { padding: 4px 8px 4px 0; }
     .row:not([hidden]) {
         display: grid; grid-template-columns: auto minmax(0, 1fr) auto;
@@ -48,6 +53,7 @@ const style = `
         border-inline-start: 3px solid transparent;
     }
     .row:nth-of-type(even) { background: #1b1b1b; }
+    .remove-module { margin-top: 8px; }
     .row[data-selected] { border-color: #c69b58; background: #333; }
     input { accent-color: #7d623c; margin: 0; }
     .inspect { overflow-wrap: anywhere; padding-block: 1px; }
@@ -84,6 +90,14 @@ const style = `
         .info { overflow: visible; border: 0; border-top: 1px solid #53432d; padding: 10px 4px; }
     }
 `;
+
+function moduleURL(path) {
+    try {
+        return new URL(path, DWEM.Entrypoint);
+    } catch {
+        return null;
+    }
+}
 
 async function loadReadme(url) {
     const response = await fetch(url);
@@ -140,10 +154,16 @@ export default class ModuleManager {
                         <button type="button" class="update-button" title="Fetch the latest DWEM version and reload Webtiles">Update DWEM</button>
                     </div>
                 </header>
-                <div class="filters" role="group" aria-label="Filter modules">
-                    <button type="button" data-filter="all">All (<span></span>)</button>
-                    <button type="button" data-filter="off">Off (<span></span>)</button>
-                    <button type="button" data-filter="pending">Changes (<span></span>)</button>
+                <div class="toolbar">
+                    <div class="filters" role="group" aria-label="Filter modules">
+                        <button type="button" data-filter="all">All (<span></span>)</button>
+                        <button type="button" data-filter="off">Off (<span></span>)</button>
+                        <button type="button" data-filter="pending">Changes (<span></span>)</button>
+                    </div>
+                    <form class="add-module">
+                        <input type="url" name="url" required aria-label="Module URL" placeholder="Module URL" spellcheck="false">
+                        <button type="submit">Add module</button>
+                    </form>
                 </div>
                 <div class="panes">
                     <div class="module-list"></div>
@@ -152,6 +172,7 @@ export default class ModuleManager {
                         <p class="description"></p><p class="reason"></p>
                         <dl><dt>Dependencies</dt><dd class="dependencies"></dd>
                             <dt>Entrypoint</dt><dd><a class="entrypoint"></a></dd></dl>
+                        <button type="button" class="remove-module" hidden>Remove module</button>
                         <section class="readme" aria-label="README" hidden>
                             <h4><a target="_blank" rel="noopener noreferrer">README.md</a></h4>
                             <div class="readme-body"></div>
@@ -175,6 +196,38 @@ export default class ModuleManager {
         update.onclick = () => this.updateVersion(update);
         this.shadow.querySelector('.close-button').onclick = () => this.toggle(false);
         this.shadow.querySelector('.reload-button').onclick = () => location.reload();
+        this.initialUserPaths = new Set(DWEM.Config.UserModules);
+        const form = this.shadow.querySelector('.add-module');
+        const input = form.elements.url;
+        input.oninput = () => input.setCustomValidity('');
+        form.onsubmit = event => {
+            event.preventDefault();
+            const url = new URL(input.value);
+            const config = DWEM.Config;
+            if (!['http:', 'https:'].includes(url.protocol)) {
+                input.setCustomValidity('Enter an HTTP or HTTPS module URL.');
+            } else if (config.Modules.some(path => moduleURL(path)?.href === url.href)) {
+                input.setCustomValidity('This module URL is already in the list.');
+            }
+            if (!input.reportValidity()) return;
+            DWEM.Config = {...config, UserModules: [...config.UserModules, url.href]};
+            form.reset();
+            this.filter = 'all';
+            this.showModules(url.href);
+        };
+        this.shadow.querySelector('.remove-module').onclick = () => {
+            const config = DWEM.Config;
+            const path = this.selected.path;
+            const defaults = JSON.parse(localStorage.getItem('DWEM_MODULES') ?? '[]');
+            DWEM.Config = {
+                ...config,
+                UserModules: config.UserModules.filter(item => item !== path),
+                DisabledModules: defaults.includes(path) ? config.DisabledModules : config.DisabledModules.filter(item => item !== path)
+            };
+            input.setCustomValidity('');
+            this.showModules(path);
+            input.focus();
+        };
         this.filter = 'all';
         this.filters = this.shadow.querySelectorAll('[data-filter]');
         for (const button of this.filters) {
@@ -232,12 +285,16 @@ export default class ModuleManager {
         }
     }
 
-    showModules() {
+    showModules(preferredPath = this.selected?.path) {
         const list = this.shadow.querySelector('.module-list');
         list.replaceChildren();
         this.rows = new Map();
-        const modules = [...DWEM.ModuleClasses].sort((a, b) => a.name.localeCompare(b.name));
-        for (const module of modules) {
+        const modules = [...DWEM.ModuleClasses];
+        const imported = new Set(modules.map(module => module.path));
+        for (const path of new Set([...this.initialUserPaths, ...DWEM.Config.UserModules])) {
+            if (!imported.has(path)) modules.push({name: path, path});
+        }
+        for (const module of modules.sort((a, b) => a.name.localeCompare(b.name))) {
             const row = document.createElement('div');
             row.className = 'row';
             row.innerHTML = '<input type="checkbox"><button type="button" class="inspect"></button><span class="flag"></span>';
@@ -251,7 +308,6 @@ export default class ModuleManager {
             };
             const checkbox = row.querySelector('input');
             checkbox.setAttribute('aria-label', `Enable ${module.name}`);
-            checkbox.disabled = module.name === ModuleManager.name;
             checkbox.onchange = () => {
                 const config = DWEM.Config;
                 const disabled = new Set(config.DisabledModules);
@@ -269,31 +325,42 @@ export default class ModuleManager {
         this.empty = document.createElement('p');
         this.empty.className = 'empty';
         list.append(this.empty);
-        this.updateStatus();
+        this.updateStatus(modules.find(module => module.path === preferredPath));
     }
 
     updateStatus(preferred = this.selected) {
-        const disabled = new Set(DWEM.Config.DisabledModules);
-        const active = new Set(DWEM.getActiveModuleClasses(disabled));
+        const config = DWEM.Config;
+        const paths = new Set(config.Modules);
+        const disabled = new Set(config.DisabledModules);
+        const removedPaths = DWEM.ModuleClasses.map(module => module.path).filter(path => !paths.has(path));
+        const active = new Set(DWEM.getActiveModuleClasses([...disabled, ...removedPaths]));
         const available = new Set([...active].flatMap(module => [module.name, module.identifier]));
-        const counts = {all: this.rows.size, off: this.rows.size - active.size, pending: 0};
+        const counts = {all: this.rows.size, off: 0, pending: 0};
         let firstVisible;
         let focusMoved = false;
         for (const [module, row] of this.rows) {
             const enabled = !disabled.has(module.path) || module.name === ModuleManager.name;
             const next = active.has(module);
-            const pending = Object.hasOwn(DWEM.Modules, module.name) !== next;
-            row.querySelector('input').checked = enabled;
+            const removing = !paths.has(module.path);
+            const imported = typeof module === 'function';
+            const adding = !removing && !imported && !this.initialUserPaths.has(module.path);
+            const pending = adding || removing || (imported && Object.hasOwn(DWEM.Modules, module.name) !== next);
+            const off = !next && !adding && !removing;
+            if (off) counts.off++;
+            const checkbox = row.querySelector('input');
+            checkbox.checked = enabled && !removing;
+            checkbox.disabled = !imported || removing || module.name === ModuleManager.name;
             row.toggleAttribute('data-pending', pending);
             let status = next ? '' : (enabled ? 'Blocked' : 'Off');
-            if (pending) {
-                counts.pending++;
-                status = next ? 'Off → On' : 'On → Off';
-            }
+            if (pending) counts.pending++;
+            if (removing) status = 'Removing';
+            else if (adding) status = 'Adding';
+            else if (!imported) status = 'Not loaded';
+            else if (pending) status = next ? 'Off → On' : 'On → Off';
             row.querySelector('.flag').textContent = module.name === ModuleManager.name ? 'Always on' : status;
-            const missing = module.dependencies.filter(dep => !available.has(dep));
+            const missing = module.dependencies?.filter(dep => !available.has(dep)) ?? [];
             row.dataset.reason = enabled && missing.length ? `Needs ${missing.join(', ')} to start.` : '';
-            const hidden = (this.filter === 'off' && next) || (this.filter === 'pending' && !pending);
+            const hidden = (this.filter === 'off' && !off) || (this.filter === 'pending' && !pending);
             if (hidden && row.contains(this.shadow.activeElement)) {
                 focusMoved = true;
             }
@@ -336,12 +403,15 @@ export default class ModuleManager {
         row.setAttribute('data-selected', '');
         row.querySelector('.inspect').setAttribute('aria-current', 'true');
         info.querySelector('.name').textContent = module.name;
-        info.querySelector('.version').textContent = `:${module.version}`;
+        info.querySelector('.version').textContent = module.version ? `:${module.version}` : '';
         info.querySelector('.description').textContent = module.description ?? '';
         info.querySelector('.reason').textContent = row.dataset.reason;
-        info.querySelector('.dependencies').textContent = module.dependencies.join(', ') || 'None';
+        info.querySelector('.dependencies').textContent = module.dependencies?.join(', ') || (module.dependencies ? 'None' : '—');
+        info.querySelector('.remove-module').hidden = !DWEM.Config.UserModules.includes(module.path);
         const link = info.querySelector('.entrypoint');
-        link.href = new URL(module.path, DWEM.Entrypoint).href;
+        link.removeAttribute('href');
+        const url = moduleURL(module.path);
+        if (url && ['http:', 'https:'].includes(url.protocol)) link.href = url.href;
         link.textContent = module.path;
         link.title = link.href;
         if (changed) {
@@ -353,7 +423,7 @@ export default class ModuleManager {
     async showReadme(module, entrypoint) {
         const section = this.shadow.querySelector('.readme');
         section.hidden = true;
-        if (!['http:', 'https:'].includes(entrypoint.protocol)) {
+        if (typeof module !== 'function' || !['http:', 'https:'].includes(entrypoint.protocol)) {
             return;
         }
         const url = new URL('README.md', entrypoint.href).href;

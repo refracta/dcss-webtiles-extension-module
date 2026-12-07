@@ -26,7 +26,10 @@ export default class DWEM {
                 console.error(`Failed to load module path. (${path})`, loadResult.reason);
             } else if (loadResult.status === 'fulfilled') {
                 const moduleClass = loadResult.value.default;
-                if (!moduleClass) {
+                const dependencies = moduleClass?.dependencies ?? [];
+                if (typeof moduleClass !== 'function' || typeof moduleClass.name !== 'string' ||
+                    typeof moduleClass.version !== 'string' || !Array.isArray(dependencies) ||
+                    !dependencies.every(dep => typeof dep === 'string')) {
                     console.error(`Failed to load module class. (${path})`);
                     continue;
                 }
@@ -42,7 +45,7 @@ export default class DWEM {
                     continue;
                 }
 
-                moduleClass.dependencies = moduleClass.dependencies || [];
+                moduleClass.dependencies = dependencies;
                 moduleClass.dependencies.sort();
                 const isDepError = moduleClass.dependencies.some(dep => {
                     if (dep.indexOf(':') !== dep.lastIndexOf(':')) {
