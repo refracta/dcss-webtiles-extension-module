@@ -64,6 +64,19 @@ function distribute(translation, rows, lineField) {
     }
     pieces.push(row);
     const last = rows.at(-1);
+    // Menu entries and history frames each start a new colour context in WebTiles.
+    if (!lineField || last.prefix) {
+        const colours = [];
+        for (let i = 0; i < pieces.length; i++) {
+            const text = pieces[i];
+            if (i && colours.length) pieces[i] = colours.join('') + text;
+            for (const [tag] of text.matchAll(colourOrEscape)) {
+                if (tag === '<<') continue;
+                if (tag.startsWith('</')) colours.pop();
+                else colours.push(tag);
+            }
+        }
+    }
     if (lineField) {
         return pieces.map((piece, i) => {
             const prefix = i === pieces.length - 1 ? last.prefix : rows[0].prefix;
