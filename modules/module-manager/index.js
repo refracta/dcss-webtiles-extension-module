@@ -1,50 +1,60 @@
 const style = `
     dialog {
+        --margin: min(50px, 4vw, 6vh);
+        position: fixed;
+        inset: var(--margin) auto auto var(--margin);
         box-sizing: border-box;
-        width: min(650px, calc(100vw - 28px));
-        max-height: min(760px, calc(100vh - 32px));
-        padding: 0;
-        border: 1px solid #97754b;
-        background: #161513;
-        color: #f1ece4;
-        color-scheme: dark;
-        font: 15px/1.4 system-ui, sans-serif;
-        box-shadow: 0 14px 56px #0009;
+        width: calc(100% - 2 * var(--margin));
+        max-width: none;
+        max-height: calc(100% - 2 * var(--margin));
+        margin: 0;
+        padding: min(20px, 3vw);
+        border: 1px solid #000;
+        outline: 2px solid #7d623c;
+        background: #040204;
+        color: #fff;
+        font: inherit;
+        font-family: var(--crt-font, monospace);
     }
     dialog[open] { display: flex; flex-direction: column; }
-    dialog::backdrop { background: #000a; }
-    header, footer { padding: 16px 20px; }
-    header { border-bottom: 1px solid #423d35; }
-    h2 { margin: 0; font-size: 20px; }
-    header a { float: right; }
-    a { color: #e3bf86; }
-    p { margin: 6px 0 0; color: #c2bbae; }
+    dialog::backdrop { background: rgba(0, 0, 0, .65); }
+    header { margin-bottom: 8px; }
+    h2 { margin: 0; font-size: 18px; }
+    a { color: inherit; }
+    .project-link { text-decoration: none; }
+    .project-link:hover { text-decoration: underline; }
+    header p { margin: 4px 0 0; color: #ccc; }
     .module-list { overflow-y: auto; }
     .row {
         display: grid;
-        grid-template-columns: auto minmax(0, 1fr) auto;
+        grid-template-columns: auto minmax(0, 1fr);
         align-items: start;
-        gap: 10px;
-        padding: 11px 20px;
-        border-bottom: 1px solid #36332d;
+        gap: 8px;
+        padding: 10px;
+        margin: 5px 0;
+        background: #333;
+        overflow-wrap: anywhere;
     }
-    input { width: 17px; height: 17px; margin: 2px 0; accent-color: #d3a95d; }
-    summary { cursor: pointer; font-weight: 600; overflow-wrap: anywhere; }
-    .version, .status { font-size: 13px; color: #bdb5a7; }
-    .version { font-weight: normal; }
-    .status { text-align: right; max-width: 20ch; }
-    [data-pending] .status { color: #f2c783; }
-    details a { display: inline-block; margin-top: 6px; overflow-wrap: anywhere; }
-    footer { display: flex; align-items: center; gap: 8px; }
-    .changes { margin-right: auto; font-size: 13px; color: #e3bf86; }
-    button { font: inherit; padding: 5px 12px; cursor: pointer; }
-    button:disabled { opacity: .5; cursor: default; }
-    :focus-visible { outline: 2px solid #e3bf86; outline-offset: 2px; }
-    @media (max-width: 480px) {
-        header, footer, .row { padding-left: 12px; padding-right: 12px; }
-        .row { grid-template-columns: auto minmax(0, 1fr); row-gap: 4px; }
-        .status { grid-column: 2; max-width: none; text-align: left; }
+    input { margin: .2em 0 0; accent-color: #7d623c; }
+    summary { cursor: pointer; }
+    .status { color: #ccc; font-size: .875em; }
+    .status:not(:empty) { margin-left: 1em; }
+    [data-pending] .status, .changes { color: #ffdf87; }
+    .dependencies:empty, .description:empty { display: none; }
+    footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; padding-top: 10px; }
+    .changes:not(:empty) { flex-basis: 100%; text-align: center; }
+    .changes:empty { display: none; }
+    button {
+        padding: 6px 16px;
+        border: 1px solid #7d623c;
+        background: #7d623c;
+        color: #fff;
+        font: inherit;
+        cursor: pointer;
     }
+    button:hover:enabled { border-color: #fff; }
+    button:disabled { background: #292624; color: #aaa; border-color: #514638; cursor: default; }
+    :focus-visible { outline: 1px solid #ffdf87; outline-offset: 1px; }
 `;
 
 export default class ModuleManager {
@@ -61,8 +71,7 @@ export default class ModuleManager {
             <style>${style}</style>
             <dialog aria-labelledby="manager-title">
                 <header>
-                    <a class="project-link" href="https://github.com/refracta/dcss-webtiles-extension-module" target="_blank" rel="noopener"></a>
-                    <h2 id="manager-title">Module Manager</h2>
+                    <h2 id="manager-title"><a class="project-link" href="https://github.com/refracta/dcss-webtiles-extension-module" target="_blank" rel="noopener"></a> · Module Manager</h2>
                     <p>Changes are saved automatically and take effect on reload.</p>
                 </header>
                 <div class="module-list"></div>
@@ -112,18 +121,20 @@ export default class ModuleManager {
             row.className = 'row';
             row.innerHTML = `
                 <input type="checkbox">
-                <details><summary><span class="name"></span> <span class="version"></span></summary>
-                    <p class="description"></p><p class="dependencies"></p><a class="entrypoint"></a>
-                </details>
-                <span class="status"></span>`;
-            row.querySelector('.name').textContent = module.name;
-            row.querySelector('.version').textContent = `v${module.version}`;
-            row.querySelector('.description').textContent = module.description ?? '';
+                <details open>
+                    <summary><strong class="name"></strong><span class="status"></span></summary>
+                    <div class="dependencies"></div>
+                    <div class="description"></div>
+                    <div>Entrypoint: <a class="entrypoint"></a></div>
+                </details>`;
+            row.querySelector('.name').textContent = module.identifier;
+            row.querySelector('.description').textContent = module.description ? `Description: ${module.description}` : '';
             row.querySelector('.dependencies').textContent = module.dependencies.length
-                ? `Requires ${module.dependencies.join(', ')}` : '';
+                ? `Dependencies: ${module.dependencies.join(', ')}` : '';
             const link = row.querySelector('.entrypoint');
             link.href = new URL(module.path, DWEM.Entrypoint).href;
-            link.textContent = link.href;
+            link.textContent = module.path;
+            link.title = link.href;
             if (module.onMMMClicked && DWEM.Modules[module.name]) {
                 row.querySelector('summary').onclick = () => module.onMMMClicked();
             }
@@ -159,7 +170,7 @@ export default class ModuleManager {
             const pending = loaded !== next;
             row.querySelector('input').checked = enabled;
             row.toggleAttribute('data-pending', pending);
-            let status = next ? 'Enabled' : 'Disabled';
+            let status = next ? '' : 'Disabled';
             if (pending) {
                 changes++;
                 status = next ? 'On after reload' : 'Off after reload';
