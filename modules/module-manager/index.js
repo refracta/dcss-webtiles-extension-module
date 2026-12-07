@@ -58,7 +58,8 @@ const style = `
     input { accent-color: #7d623c; margin: 0; }
     .inspect { overflow-wrap: anywhere; padding-block: 1px; }
     .flag { font-size: .875em; color: #bdbdbd; }
-    [data-pending] .flag, .changes, .reason { color: #ffdf87; }
+    [data-pending] .flag, .changes { color: #ffdf87; }
+    .reason { color: #ff7777; }
     .info { border-inline-start: 1px solid #53432d; padding: 12px 16px; }
     .version { color: #bbb; font-weight: normal; }
     .info p:not(:empty) { margin-top: 10px; }
