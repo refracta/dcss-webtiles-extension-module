@@ -139,6 +139,7 @@ export default class ModuleManager {
     static description = 'Manage which DWEM modules start when Webtiles loads.';
 
     readmes = new Map();
+    previews = new Map();
 
     onLoad() {
         this.content = document.createElement('div');
@@ -212,7 +213,7 @@ export default class ModuleManager {
             DWEM.Config = {...config, UserModules: [...config.UserModules, url.href]};
             form.reset();
             this.filter = 'all';
-            this.showModules(url.href);
+            this.previewModule(url.href);
         };
         this.shadow.querySelector('.remove-module').onclick = () => {
             const config = DWEM.Config;
@@ -223,6 +224,7 @@ export default class ModuleManager {
                 UserModules: config.UserModules.filter(item => item !== path),
                 DisabledModules: defaults.includes(path) ? config.DisabledModules : config.DisabledModules.filter(item => item !== path)
             };
+            this.previews.delete(path);
             input.setCustomValidity('');
             this.showModules(path);
             input.focus();
@@ -284,6 +286,29 @@ export default class ModuleManager {
         }
     }
 
+    async previewModule(path) {
+        const preview = {path, name: path, status: 'Reading…'};
+        this.previews.set(path, preview);
+        this.showModules(path);
+        try {
+            const {default: module} = await import(path);
+            const dependencies = module?.dependencies ?? [];
+            if (typeof module !== 'function' || typeof module.name !== 'string' ||
+                typeof module.version !== 'string' || !Array.isArray(dependencies) ||
+                !dependencies.every(dep => typeof dep === 'string')) {
+                throw new Error('Expected a DWEM module class with a name, version and valid dependencies.');
+            }
+            Object.assign(preview, {
+                name: module.name, version: module.version, description: module.description, dependencies,
+                status: 'Adding'
+            });
+        } catch (error) {
+            preview.status = 'Not loaded';
+            preview.error = `Could not read module information. ${error?.message ?? error}`;
+        }
+        if (this.previews.get(path) === preview && this.container.open) this.showModules();
+    }
+
     showModules(preferredPath = this.selected?.path) {
         const list = this.shadow.querySelector('.module-list');
         list.replaceChildren();
@@ -291,7 +316,7 @@ export default class ModuleManager {
         const modules = [...DWEM.ModuleClasses];
         const imported = new Set(modules.map(module => module.path));
         for (const path of new Set([...this.initialUserPaths, ...DWEM.Config.UserModules])) {
-            if (!imported.has(path)) modules.push({name: path, path});
+            if (!imported.has(path)) modules.push({name: path, path, ...this.previews.get(path)});
         }
         for (const module of modules.sort((a, b) => a.name.localeCompare(b.name))) {
             const row = document.createElement('div');
@@ -348,7 +373,7 @@ export default class ModuleManager {
             const next = active.has(module);
             const removing = !paths.has(module.path);
             const imported = typeof module === 'function';
-            const adding = !removing && !imported && !this.initialUserPaths.has(module.path);
+            const adding = !removing && !imported && (this.previews.has(module.path) || !this.initialUserPaths.has(module.path));
             const pending = adding || removing || (imported && Object.hasOwn(DWEM.Modules, module.name) !== next);
             const off = !next && !adding && !removing;
             if (off) counts.off++;
@@ -359,12 +384,12 @@ export default class ModuleManager {
             let status = next ? '' : (enabled ? 'Blocked' : 'Off');
             if (pending) counts.pending++;
             if (removing) status = 'Removing';
-            else if (adding) status = 'Adding';
+            else if (adding) status = module.status ?? 'Adding';
             else if (!imported) status = 'Not loaded';
             else if (pending) status = next ? 'Off → On' : 'On → Off';
-            row.querySelector('.flag').textContent = module.name === ModuleManager.name ? 'Always on' : status;
+            row.querySelector('.flag').textContent = imported && module.name === ModuleManager.name ? 'Always on' : status;
             const missing = module.dependencies?.filter(dep => !available.has(dep)) ?? [];
-            row.dataset.reason = enabled && missing.length ? `Needs ${missing.join(', ')} to start.` : '';
+            row.dataset.reason = (!imported && module.error) || (enabled && missing.length ? `Needs ${missing.join(', ')} to start.` : '');
             const hidden = this.filter === 'off' && !off;
             if (hidden && row.contains(this.shadow.activeElement)) {
                 focusMoved = true;
@@ -428,7 +453,7 @@ export default class ModuleManager {
     async showReadme(module, entrypoint) {
         const section = this.shadow.querySelector('.readme');
         section.hidden = true;
-        if (typeof module !== 'function' || !['http:', 'https:'].includes(entrypoint.protocol)) {
+        if (!module.dependencies || !['http:', 'https:'].includes(entrypoint.protocol)) {
             return;
         }
         const url = new URL('README.md', entrypoint.href).href;
