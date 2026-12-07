@@ -330,6 +330,7 @@ export default class CNCChat {
                     for (const item of this.items) {
                         const element = item.elem.get(0);
                         element.addEventListener('mousedown', async (event) => {
+                            if (event.button !== 1 && event.button !== 2) return;
                             const canvas = element.querySelector('canvas');
                             const item = element.textContent;
                             const rgbColor = window.getComputedStyle(element).color;
@@ -345,9 +346,9 @@ export default class CNCChat {
                                 item,
                                 color
                             }).then(r => r.json());
-                            if (event.which === 2) {
+                            if (event.button === 1) {
                                 socket.send(JSON.stringify({msg: 'chat_msg', text: url}));
-                            } else if (event.which === 3) {
+                            } else {
                                 this?.handleRightClickItem?.(url);
                             }
                         });

@@ -1,7 +1,7 @@
 import express from 'express';
 import multer from 'multer';
 import cors from 'cors';
-import {JSONFilePreset} from 'lowdb/node';
+import {open} from 'lowdb';
 import path from 'path';
 import {fileURLToPath} from 'url';
 import * as fs from "fs";
@@ -16,19 +16,11 @@ const port = 3000;
 app.use(cors());
 app.use(express.json());
 
-const db = await JSONFilePreset('db.json', {entities: [], users: {}});
+const db = open('db.jsonl', !fs.existsSync('db.jsonl') && fs.existsSync('db.json')
+    ? JSON.parse(fs.readFileSync('db.json', 'utf8'))
+    : {entities: [], users: {}});
 
 fs.mkdirSync('files', {recursive: true});
-
-const storage = multer.diskStorage({
-    destination: (req, file, cb) => {
-        cb(null, path.join(__dirname, 'files'));
-    },
-    filename: (req, file, cb) => {
-        const ext = path.extname(file.originalname);
-        cb(null, String(Date.now()));
-    }
-});
 
 const fileFilter = (req, file, cb) => {
     const allowedMimeTypes = [
@@ -44,7 +36,7 @@ const fileFilter = (req, file, cb) => {
 };
 
 const upload = multer({
-    storage,
+    dest: path.join(__dirname, 'files'),
     limits: {fileSize: 5 * 1024 * 1024},
     fileFilter
 });
@@ -104,15 +96,16 @@ app.post('/upload', upload.single('file'), async (req, res) => {
         entity.timestamp = Date.now();
         entity.ip = req.headers['x-forwarded-for'] || req.socket.remoteAddress;
         const ext = file.mimetype.split('/').pop();
-        entity.file = `${entity.user}.${entity.timestamp}.${ext}`;
-        const newFilePath = path.join(__dirname, 'files', entity.file);
-        entity.file = `files/${entity.file}`;
-        fs.renameSync(file.path, newFilePath);
+        const prefix = `files/${entity.user}.${entity.timestamp}`;
+        entity.file = `${prefix}.${ext}`;
+        if (fs.existsSync(path.join(__dirname, entity.file))) {
+            entity.file = `${prefix}.${file.filename}.${ext}`;
+        }
+        fs.renameSync(file.path, path.join(__dirname, entity.file));
 
         let entityNumber;
-        await db.update(({entities, users}) => {
-            entities.push(entity);
-            entityNumber = entities.length;
+        db.update(({entities, users}) => {
+            entityNumber = entities.push(entity);
             if (!users[entity.user]) {
                 users[entity.user] = [];
             }
