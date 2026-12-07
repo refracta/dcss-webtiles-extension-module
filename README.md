@@ -14,9 +14,11 @@ loaded.
 
 Warning: DWEM is already applied to the CNC server (so you can use the already applied modules directly), and these
 steps are for using DWEM on servers where it is not yet applied.
-![image](https://github.com/user-attachments/assets/9d408e9d-5ccd-4382-a227-91fa5272b9b5)
 
-The default loading modules include ModuleManager. To check if DWEM has loaded correctly, you can press Ctrl + F12 (toggle) to view the Module Manager UI.
+Press **Ctrl+F12** in Webtiles to open Module Manager.
+
+![Module Manager on CNC showing the module list and CNCBanner’s dependencies](docs/images/module-manager.png)
+
 ## Custom module loading
 
 Press **Ctrl+F12** to open Module Manager. Enter the URL of a module you trust, choose **Add module**, then **Reload now**.
@@ -40,6 +42,34 @@ server-specific modules, will be loaded by [default](https://github.com/refracta
 default in `localStorage.DWEM_MODULES`.
 
 # How to develop Module?
+
+## Testing local changes in Webtiles
+
+From the repository root, start a local server with CORS enabled and caching disabled. Keep it running while you test.
+
+```sh
+npx --yes http-server . -a 127.0.0.1 -p 6060 --cors -c-1 --no-dotfiles
+```
+
+Open Webtiles in the same browser you use to play. If it asks for permission to access your local network, allow it for the Webtiles site. Reload the page after each edit.
+
+**For a new module**, press **Ctrl+F12** and enter its local URL, for example `http://localhost:6060/modules/basic-module/index.js`. Choose **Add module**, then **Reload now**.
+
+**For a bundled module or the DWEM core**, run this in the browser console on the Webtiles page. The local loader imports the core and resolves relative module paths from your checkout.
+
+```js
+localStorage.DWEM_DEBUG_LOADER = 'http://localhost:6060/loader/dwem-core-loader.js';
+localStorage.DWEM_DEBUG = 'true';
+location.reload();
+```
+
+Run this in the same console to switch back to the published loader.
+
+```js
+localStorage.removeItem('DWEM_DEBUG');
+localStorage.removeItem('DWEM_DEBUG_LOADER');
+location.reload();
+```
 
 ## Defining the Module Class
 
