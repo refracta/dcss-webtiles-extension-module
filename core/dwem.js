@@ -3,7 +3,7 @@ import DWEMMatcherRegistry from "./dwem-matcher-registry.js";
 import DWEMSourceMapperRegistry from "./dwem-source-mapper-registry.js";
 
 export default class DWEM {
-    static version = '0.2';
+    static version = '1.0';
 
     constructor() {
         const url = new URL(import.meta.url + '/..');
