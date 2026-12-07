@@ -1,3 +1,4 @@
+import {toKoreanMakeName} from "./korean-make-name.js";
 import {applyListOperators, listOperators} from "./list-operators.js";
 
 export default class DataManager {
@@ -516,7 +517,8 @@ export default class DataManager {
             'PAD_START': padString(true, false),
             'PAD_END_HTML': padString(false, true),
             'PAD_START_HTML': padString(true, true),
-            'TO_KOREAN_RUNE': toKoreanRune
+            'TO_KOREAN_RUNE': toKoreanRune,
+            'TO_KOREAN_MAKE_NAME': toKoreanMakeName
         };
     }
 }
