@@ -15,7 +15,8 @@ export default class DWEM {
     }
 
     async init() {
-        const paths = this.Config.Modules;
+        const config = this.Config;
+        const paths = config.Modules;
         this.ModuleClasses = [];
         const loadResults = await Promise.allSettled(paths.map(path => import(path)));
         for (let i = 0; i < loadResults.length; i++) {
@@ -118,30 +119,12 @@ export default class DWEM {
             return sortedIdentifiers.indexOf(a.identifier) - sortedIdentifiers.indexOf(b.identifier);
         });
 
-        const loadedDependencies = new Set();
-        classesLoop: for (let i = 0; i < this.ModuleClasses.length; i++) {
-            const moduleClass = this.ModuleClasses[i];
-            const {dependencies} = moduleClass;
-            for (let j = 0; j < dependencies.length; j++) {
-                const dependency = dependencies[j];
-                if (!loadedDependencies.has(dependency)) {
-                    console.log(Array.from(loadedDependencies), dependency, moduleClass);
-                    console.error(`Can't resolve module dependency=${dependency}. (${moduleClass.name}:${moduleClass.version}, ${moduleClass.path})`);
-                    this.ModuleClasses.splice(i--, 1);
-                    continue classesLoop;
-                }
-            }
-            loadedDependencies.add(moduleClass.name);
-            loadedDependencies.add(moduleClass.identifier);
-        }
-
         this.ModuleInstances = [];
         this.Modules = {};
-        for (let i = 0; i < this.ModuleClasses.length; i++) {
-            const ModuleClass = this.ModuleClasses[i];
+        for (const ModuleClass of this.getActiveModuleClasses(config.DisabledModules)) {
             const moduleInstance = new ModuleClass();
             this.ModuleInstances.push(moduleInstance);
-            this.Modules[this.ModuleClasses[i].name] = moduleInstance;
+            this.Modules[ModuleClass.name] = moduleInstance;
         }
 
         for (const moduleInstance of this.ModuleInstances) {
@@ -177,6 +160,22 @@ export default class DWEM {
         }
     }
 
+    getActiveModuleClasses(disabledPaths) {
+        const disabled = new Set(disabledPaths);
+        const available = new Set();
+        return this.ModuleClasses.filter(module => {
+            if (module.name !== 'ModuleManager' && disabled.has(module.path)) {
+                return false;
+            }
+            if (!module.dependencies.every(dep => available.has(dep))) {
+                return false;
+            }
+            available.add(module.name);
+            available.add(module.identifier);
+            return true;
+        });
+    }
+
     get Config() {
         const defaults = JSON.parse(localStorage.getItem('DWEM_MODULES') ?? '[]');
         const saved = localStorage.getItem('DWEM');
@@ -190,11 +189,7 @@ export default class DWEM {
         }
 
         const paths = [...new Set([...defaults, ...config.UserModules])];
-        const disabled = new Set(config.DisabledModules);
-        const manager = '../modules/module-manager/index.js';
-        disabled.delete(manager);
-        disabled.delete(new URL(manager, import.meta.url).href);
-        return {...config, Modules: paths.filter(path => !disabled.has(path))};
+        return {...config, Modules: paths};
     }
 
     set Config(config) {
