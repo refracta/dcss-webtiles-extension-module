@@ -77,6 +77,7 @@ location.reload();
 export default class BasicModule {
     static name = 'BasicModule'
     static version = '1.0'
+    static author = 'refracta'
     static dependencies = []
     static description = ''
 
@@ -87,6 +88,7 @@ export default class BasicModule {
 ```
 
 - The `name` and `version` properties are essential attributes required by the DWEM loader to function correctly.
+- Module Manager displays the optional `author` string beneath the module name.
 - The `dependencies` property specifies the dependencies on other modules. If defined, the DWEM loader will load the
   dependent modules first, then load the current module. (Example: `dependencies = ['Module1', 'Module2:1.0'];`)
 - The `description` property allows you to provide a brief description of the module, which can be displayed in the
@@ -95,9 +97,24 @@ export default class BasicModule {
   the `onLoad()` function of each module. In this step, you can define the initialization logic required for each
   module.
 
-# Source Remapping and Basic Example (Documentation in Progress)
+# Source remapping
 
-- You can refer to the examples in `modules/io-hook/index.js` and `modules/test-module1/index.js`.
+Webtiles defines its chat panel inside the RequireJS `chat` module. To expose the panel’s local `toggle` function, replace `BasicModule.onLoad()` in the example above with this method.
+
+```javascript
+onLoad() {
+    const registry = DWEM.SourceMapperRegistry;
+    const exposeToggle = registry.getSourceMapper(
+        'BeforeReturnInjection',
+        'DWEM.Modules.BasicModule.toggleChat = toggle'
+    );
+    registry.add('chat', exposeToggle);
+}
+```
+
+`onLoad()` registers the mapper. When RequireJS runs the `chat` factory, the assignment runs just before its final `return`, where `toggle` is in scope. After reloading Webtiles with the module enabled, run `DWEM.Modules.BasicModule.toggleChat()` in the browser console to open or close the chat panel.
+
+For a longer example, see how TestModule1 exposes chat functions and how IOHook wraps the message handlers in `client` and `comm`. [TestModule1](modules/test-module1/index.js) · [IOHook](modules/io-hook/index.js)
 
 # Module list
 - [`ModuleManager:1.0`](modules/module-manager)
