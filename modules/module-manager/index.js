@@ -42,7 +42,7 @@ const style = `
     .filters button[aria-pressed=true] { color: #ffdf87; border-color: #7d623c; }
     .filters button:hover, .inspect:hover { text-decoration: underline; }
     .panes {
-        display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+        display: grid; grid-template-columns: min(36ch, 42%) minmax(0, 1fr);
         flex: 1; min-height: 0; border-block: 1px solid #7d623c;
     }
     .module-list, .info { overflow: auto; min-width: 0; min-height: 0; }
@@ -300,6 +300,12 @@ export default class ModuleManager {
             row.innerHTML = '<input type="checkbox"><button type="button" class="inspect"></button><span class="flag"></span>';
             const inspect = row.querySelector('.inspect');
             inspect.textContent = module.name;
+            if (module.version) {
+                const version = document.createElement('span');
+                version.className = 'version';
+                version.textContent = `:${module.version}`;
+                inspect.append(version);
+            }
             inspect.onclick = () => {
                 this.showDetails(module);
                 if (DWEM.Modules[module.name]) {
