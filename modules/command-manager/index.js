@@ -84,16 +84,7 @@ export default class CommandManager {
     generateHelpHTML(commands) {
         return commands.map(cmd => {
             const displayName = cmd.displayName || cmd.command;
-            let formattedName;
-            if (displayName.includes(' → ')) {
-                // For aliases, remove the leading / from both parts
-                const [alias, target] = displayName.split(' → ');
-                formattedName = `${alias.slice(1)} → ${target.slice(1)}`;
-            } else {
-                // For regular commands, just remove the leading /
-                formattedName = displayName.slice(1);
-            }
-            return `/<b>${formattedName}</b> ${this.formatArguments(cmd)} - ${cmd.description}`;
+            return `/<b>${displayName.slice(1)}</b> ${this.formatArguments(cmd)} - ${cmd.description}`;
         }).join('<br>');
     }
 
@@ -108,27 +99,18 @@ export default class CommandManager {
             return;
         }
         
-        // Find matching commands and their aliases
-        const suggestions = [];
-        const matchingCommands = new Set();
-        
-        // First, find commands that match the input
-        this.commands.forEach(cmd => {
-            if (cmd.command.startsWith(input)) {
-                suggestions.push({...cmd, displayName: cmd.command});
-                matchingCommands.add(cmd.command);
+        const suggestions = this.commands.filter(cmd => cmd.command.startsWith(input));
+        for (const [alias, target] of Object.entries(this.aliasMap)) {
+            if (!alias.startsWith(input)) continue;
+            const command = this.commands.find(cmd => cmd.command === target);
+            if (!command) continue;
+            const suggestion = {...command, displayName: `${alias} → ${target}`};
+            if (alias === input) {
+                suggestions.unshift(suggestion);
+            } else {
+                suggestions.push(suggestion);
             }
-        });
-        
-        // Then, find aliases that match
-        Object.entries(this.aliasMap).forEach(([alias, target]) => {
-            if (alias.startsWith(input) && !matchingCommands.has(target)) {
-                const originalCommand = this.commands.find(cmd => cmd.command === target);
-                if (originalCommand) {
-                    suggestions.push({...originalCommand, displayName: alias + ' → ' + target});
-                }
-            }
-        });
+        }
         
         // If no exact command match, check if we're typing arguments for a command
         if (!suggestions.length) {
