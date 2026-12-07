@@ -1,33 +1,24 @@
-# CNC banner themes
+# CNCBanner
 
-The active theme is selected by **one line** in [`themes/active.js`](themes/active.js):
+CNCBanner provides the Korean and English lobby banner for the CNC Dungeon Crawl Stone Soup WebTiles server. It brings server information, live games, recordings and player archives into the lobby. [Open the CNC lobby](https://crawl.nemelex.cards/).
 
-```js
-export {default} from './xom.js';
-```
+## Watching and replaying games
 
-Change `./xom.js` to `./nemelex.js` and commit/push that file to restore the cards headline, original viewer link, green information panel and donation colours together. No changes to `index.js` or the templates are needed.
+- **Sarangbang (사랑방)** opens a game with the most spectators. While enabled, it starts a countdown to watch another game when you return to the lobby.
+- **Play WTRec** opens a recording by URL. Submit an empty URL to play a random archived recording, or right-click the link to choose a local `.wtrec` file.
+- **Live games** shows the running player count and includes games from the CNC test server. Select a player marked `(test)` to watch on the test server in a new tab.
+- **CHZZK streams** lists live DCSS broadcasts with the channel, stream title, viewer count and time on air. Select a stream to watch it on CHZZK.
 
-## Xom
+## Server and player information
 
-- The headline links to <https://refracta.github.io/nemelx-altar-3d/xom/> and passes the banner language.
-- One of 15 bilingual headlines is selected per page load and retained through login and lobby redraws. Reloading selects another headline. `?forceLang=ko` and `?forceLang=en` use the existing locale override.
-- `themes/yiuf-quotes.js` contains the 11 spoken quotes and four visual messages from **`Xom Crazy Yiuf`**, with the visual messages' subject changed to the CNC server. The separate `confused Crazy Yiuf` block contains different, mundane lines and is intentionally not mixed into this set.
-- The missing Principia Discordia quote is included in Korean and English. Kant's Korean line follows the English meaning: expecting enlightenment while prescribing its conclusion is absurd.
-- Each non-whitespace character cycles through the Guardian status colours, in order: `#a40000`, `#ef2929`, `#fce94f`, `#4e9a06`, `#8ae234`, `#204a87`, `#729fcf`, `#ad7fa8`.
-- The information panel uses `#845fbf`; donation colours use matching CSS variables. Presentation and headline selection live in `banner-theme.js`; theme values live in `themes/`.
+- **Latency.** Click the millisecond reading beside the headline to measure again. Right-click it to toggle a live graph with the average, minimum and maximum latency.
+- **Player records.** After signing in, click your name to open CNC Profiles or right-click it for the player menu. The adjacent archive links open your morgues, terminal recordings and RC files.
+- **Tournaments.** The banner shows event links, local start and end times, countdowns and recent tournament notices. It also links to the CNC anniversary results.
+- **Donations.** See progress toward the monthly goal, the monthly and all-time top five donors, the latest donation and the full donation history.
+- **Server links.** Open the player archive, web terminal, mobile client or DWEM Module Manager (`Ctrl+F12`). The banner also includes SSH connection details, server status, rules, bug reporting, Discord support and links to SoundSupport and the translation module.
 
-## Sources
+## Appearance
 
-Pinned Crawl revision: [`181c61d5ab7287e21114405b3e77c4cd3d89733e`](https://github.com/crawl/crawl/tree/181c61d5ab7287e21114405b3e77c4cd3d89733e).
+The banner uses the browser language. Use `?forceLang=ko` or `?forceLang=en` to override it. December adds a Christmas theme with falling snow, and April 1 has a Xobeh banner.
 
-- [Yiuf dialogue, `monspeak.txt`](https://github.com/crawl/crawl/blob/181c61d5ab7287e21114405b3e77c4cd3d89733e/crawl-ref/source/dat/database/monspeak.txt): spoken English is verbatim, including the Principia Discordia capitalisation. Korean translations are in the same data records.
-- [Guardian colour order, `status.cc`](https://github.com/crawl/crawl/blob/181c61d5ab7287e21114405b3e77c4cd3d89733e/crawl-ref/source/status.cc), `_describe_xom_blessing`.
-- [WebTiles RGB values, `style.css`](https://github.com/crawl/crawl/blob/181c61d5ab7287e21114405b3e77c4cd3d89733e/crawl-ref/source/webserver/game_data/static/style.css), `.fg0`–`.fg15`.
-- [Requested Guardian screenshot](https://gall.dcinside.com/board/view/?id=rlike&no=526051).
-
-Crawl source material retains its [upstream licence](https://github.com/crawl/crawl/blob/181c61d5ab7287e21114405b3e77c4cd3d89733e/LICENSE).
-
-## Verification
-
-Run `npm run check` and `npm test` in this directory. Browser checks should cover both locales, an anonymous lobby and the test account, long quote wrapping, the Xom viewer link, and theme restoration. The new theme renders the coloured headline in its HTML, so it also works before login.
+The headline opens the active theme’s 3D altar viewer. Nemelex uses the cards headline. Xom picks one of 15 bilingual Crazy Yiuf lines per page load and colours it with the Guardian palette. Maintainers select the theme in [themes/active.js](themes/active.js).
