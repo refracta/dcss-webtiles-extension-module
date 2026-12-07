@@ -5,6 +5,7 @@ import JSZip from 'https://cdn.skypack.dev/jszip@3.10.1';
 export default class SoundSupport {
     static name = 'SoundSupport';
     static version = '0.1';
+    static author = 'refracta';
     static dependencies = ['RCManager', 'IOHook', 'SiteInformation', 'CommandManager'];
     static description = '(Beta) This module implements sound features in the webtiles environment. You can use it by adding a sound pack to the RC configuration.';
 

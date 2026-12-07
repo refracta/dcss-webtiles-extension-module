@@ -1,6 +1,7 @@
 export default class CNCPublicChat {
     static name = 'CNCPublicChat';
     static version = '0.1';
+    static author = 'refracta';
     static dependencies = ['IOHook', 'WebSocketFactory', 'CNCUserinfo', 'CNCChat', 'SiteInformation', 'CommandManager'];
     static description = '(Beta) This module provides CNC server public chat.';
     botName = 'CNCPublicChat'

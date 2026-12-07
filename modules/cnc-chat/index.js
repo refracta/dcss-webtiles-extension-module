@@ -3,6 +3,7 @@ import html2canvas from './html2canvas.min.js';
 export default class CNCChat {
     static name = 'CNCChat';
     static version = '0.1';
+    static author = 'refracta';
     static dependencies = ['IOHook', 'RCManager', 'SiteInformation', 'CNCUserinfo', 'SiteInformation', 'CommandManager'];
     static description = '(Beta) This module provides extended chat features.';
     API = {

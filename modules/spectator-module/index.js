@@ -1,6 +1,7 @@
 export default class SpectatorModule {
     static name = 'SpectatorModule';
     static version = '0.1';
+    static author = 'refracta';
     static dependencies = ['IOHook', 'SiteInformation'];
     static description = 'Simplified spectator view mode.';
 

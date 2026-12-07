@@ -6,6 +6,7 @@ import {ReplayTimeline} from './replay-timeline.js';
 export default class WTRec {
     static name = 'WTRec'
     static version = '0.1'
+    static author = 'refracta';
     static dependencies = ['IOHook', 'CommandManager', 'RCManager', 'SiteInformation']
     static description = '(Beta) This module provides features for webtiles game recording.'
 

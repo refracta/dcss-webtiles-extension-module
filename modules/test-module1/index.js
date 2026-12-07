@@ -1,6 +1,7 @@
 export default class TestModule1 {
     static name = 'TestModule1'
     static version = '1.0'
+    static author = 'refracta';
     static dependencies = []
 
     onLoad() {

@@ -1,6 +1,7 @@
 export default class CommandManager {
     static name = 'CommandManager';
     static version = '1.0';
+    static author = 'refracta';
     static dependencies = ['IOHook'];
     static description = '(Library, Alpha) This module provides features for creating commands.';
 

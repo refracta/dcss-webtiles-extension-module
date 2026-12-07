@@ -2828,6 +2828,7 @@ function samePredictionCells(left, right) {
 export default class MapPredictorRuntime {
     static name = MODULE_NAME;
     static version = '0.2';
+    static author = 'refracta';
     static dependencies = ['IOHook', 'CommandManager', 'RCManager'];
     static description = '(Alpha) Infers fixed maps and injects client-only magic-mapped terrain.';
 

@@ -162,6 +162,7 @@ customElements.define('user-dropdown', UserDropdown, {extends: 'div'});
 export default class CNCUserinfo {
     static name = 'CNCUserinfo';
     static version = '0.1';
+    static author = 'refracta';
     static dependencies = ['IOHook'];
     static description = '(Beta) This module provides advanced CNC user information.';
 

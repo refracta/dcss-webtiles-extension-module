@@ -1,6 +1,7 @@
 export default class WebSocketFactory {
     static name = 'WebSocketFactory'
     static version = '1.0'
+    static author = 'refracta';
     static description = '(Library) This module simulates a WebSocket that replicates the user\'s session.'
 
     login(socket) {

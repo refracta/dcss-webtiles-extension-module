@@ -191,6 +191,7 @@ function createGoldStatus(gold) {
 export default class ConvenienceModule {
     static name = 'ConvenienceModule';
     static version = '0.2';
+    static author = 'refracta';
     static dependencies = ['IOHook', 'RCManager', 'CommandManager'];
     static description = '(Beta) This module provides convenience features.';
 

@@ -64,6 +64,7 @@ const style = `
     .info { border-inline-start: 1px solid #53432d; padding: 12px 16px; }
     .version { color: #bbb; font-weight: normal; }
     .info p:not(:empty) { margin-top: 10px; }
+    .info .author:not(:empty) { margin-top: 2px; color: #bbb; }
     .info dt { margin: 14px 0 3px; color: #bbb; }
     .info dd, .info p { overflow-wrap: anywhere; }
     .readme { margin-top: 16px; border-top: 1px solid #53432d; }
@@ -137,6 +138,7 @@ async function loadReadme(url) {
 export default class ModuleManager {
     static name = 'ModuleManager';
     static version = '1.0';
+    static author = 'refracta';
     static dependencies = [];
     static description = 'Manage which DWEM modules start when Webtiles loads.';
 
@@ -171,6 +173,7 @@ export default class ModuleManager {
                     <div class="module-list"></div>
                     <section class="info" aria-labelledby="module-name">
                         <h3 id="module-name"><span class="name"></span><span class="version"></span></h3>
+                        <p class="author"></p>
                         <p class="description"></p><p class="reason"></p>
                         <dl><dt>Dependencies</dt><dd class="dependencies"></dd>
                             <dt>Entrypoint</dt><dd><a class="entrypoint"></a></dd></dl>
@@ -301,8 +304,8 @@ export default class ModuleManager {
                 throw new Error('Expected a DWEM module class with a name, version and valid dependencies.');
             }
             Object.assign(preview, {
-                name: module.name, version: module.version, description: module.description, dependencies,
-                status: 'Adding'
+                name: module.name, version: module.version, author: module.author,
+                description: module.description, dependencies, status: 'Adding'
             });
         } catch (error) {
             preview.status = 'Not loaded';
@@ -436,6 +439,8 @@ export default class ModuleManager {
         row.querySelector('.inspect').setAttribute('aria-current', 'true');
         info.querySelector('.name').textContent = module.name;
         info.querySelector('.version').textContent = module.version ? `:${module.version}` : '';
+        const author = typeof module.author === 'string' ? module.author.trim() : '';
+        info.querySelector('.author').textContent = author ? `By ${author}` : '';
         info.querySelector('.description').textContent = module.description ?? '';
         info.querySelector('.reason').textContent = row.dataset.reason;
         this.showDependencies(info.querySelector('.dependencies'), module.dependencies);

@@ -1,6 +1,7 @@
 export default class RCManager {
     static name = 'RCManager'
     static version = '1.0'
+    static author = 'refracta';
     static dependencies = ['IOHook', 'SiteInformation', 'WebSocketFactory']
     static description = '(Library) This module provides features for creating custom RC trigger logic.'
 

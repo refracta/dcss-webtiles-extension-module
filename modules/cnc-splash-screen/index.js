@@ -9,6 +9,7 @@ function shouldUseXMasImages() {
 export default class CNCSplashScreen {
     static name = 'CNCSplashScreen';
     static version = '0.1';
+    static author = 'refracta';
     static dependencies = [];
     static description = '(Beta) This module provides more splash screen images.';
 

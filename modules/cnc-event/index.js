@@ -12,6 +12,7 @@ const EVENT_LORD_NAMES = [
 export default class CNCEvent {
     static name = 'CNCEvent';
     static version = '1.0';
+    static author = 'refracta';
     static dependencies = ['IOHook', 'SiteInformation'];
     static description = 'CNC event integrations for Goonkemon.';
 

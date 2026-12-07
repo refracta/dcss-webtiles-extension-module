@@ -4,6 +4,7 @@ import Translator from "./translator.js";
 export default class TranslationModule {
     static name = 'TranslationModule';
     static version = '0.1';
+    static author = 'refracta';
     static dependencies = ['IOHook', 'RCManager', 'SiteInformation'];
     static description = '(Beta) This module provides i18n feature.';
 

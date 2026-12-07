@@ -38,6 +38,7 @@ const TEST_SOCKET_SERVER = 'wss://test.nemelex.cards:443/socket';
 export default class CNCBanner {
     static name = 'CNCBanner';
     static version = '1.6';
+    static author = 'refracta';
     static dependencies = ['IOHook', 'SiteInformation', 'ModuleManager', 'WebSocketFactory', 'WTRec', 'CNCUserinfo'];
     static description = 'This module sets the banner for the CNC server.';
 

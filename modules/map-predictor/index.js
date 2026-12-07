@@ -51,6 +51,7 @@ function emptyState(module) {
 export default class MapPredictor {
     static name = MODULE_NAME;
     static version = '0.2';
+    static author = 'refracta';
     static dependencies = ['IOHook', 'CommandManager', 'RCManager'];
     static description = '(Alpha) Predicts fixed maps with client-only inferred terrain.';
 
