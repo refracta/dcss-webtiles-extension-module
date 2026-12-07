@@ -158,7 +158,6 @@ export default class ModuleManager {
                     <div class="filters" role="group" aria-label="Filter modules">
                         <button type="button" data-filter="all">All (<span></span>)</button>
                         <button type="button" data-filter="off">Off (<span></span>)</button>
-                        <button type="button" data-filter="pending">Changes (<span></span>)</button>
                     </div>
                     <form class="add-module">
                         <input type="url" name="url" required aria-label="Module URL" placeholder="Module URL" spellcheck="false">
@@ -366,7 +365,7 @@ export default class ModuleManager {
             row.querySelector('.flag').textContent = module.name === ModuleManager.name ? 'Always on' : status;
             const missing = module.dependencies?.filter(dep => !available.has(dep)) ?? [];
             row.dataset.reason = enabled && missing.length ? `Needs ${missing.join(', ')} to start.` : '';
-            const hidden = (this.filter === 'off' && !off) || (this.filter === 'pending' && !pending);
+            const hidden = this.filter === 'off' && !off;
             if (hidden && row.contains(this.shadow.activeElement)) {
                 focusMoved = true;
             }
@@ -380,7 +379,7 @@ export default class ModuleManager {
             button.querySelector('span').textContent = counts[button.dataset.filter];
         }
         this.empty.hidden = !!firstVisible;
-        this.empty.textContent = this.filter === 'off' ? 'No modules are off.' : 'No pending changes.';
+        this.empty.textContent = this.filter === 'off' ? 'No modules are off.' : 'No modules.';
         this.showDetails(this.rows.get(preferred)?.hidden === false ? preferred : firstVisible);
         if (focusMoved) {
             const target = this.rows.get(this.selected)?.querySelector('.inspect') ?? this.shadow.querySelector('[aria-pressed=true]');
