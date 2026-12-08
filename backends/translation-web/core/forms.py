@@ -133,18 +133,18 @@ class TranslationDataForm(forms.ModelForm):
             self.fields["source"].widget = CategoryAutoCompleteWidget(cats)
 
 class CategoryChangeForm(forms.Form):
-    new_category = forms.CharField(label="New category", max_length=50)
+    new_category = forms.CharField(label="New category", max_length=255)
 
 class CategoryBulkForm(forms.Form):
     old_category = forms.CharField(
-        label="Old category", max_length=50,
+        label="Old category", max_length=255,
         widget=forms.TextInput(attrs={
             "class": "vTextField", "style": "width:100%;",
             "placeholder": "Current category", "autofocus": "autofocus",
         })
     )
     new_category = forms.CharField(
-        label="New category", max_length=50,
+        label="New category", max_length=255,
         widget=forms.TextInput(attrs={
             "class": "vTextField", "style": "width:100%;",
             "placeholder": "New category",
@@ -174,7 +174,7 @@ class CategoryChangeConfirmForm(forms.Form):
     ▸ 새 category 한 칸
     ▸ 선택된 객체 PK 들을 숨겨 들고 다니기 위한 _selected_action
     """
-    new_category = forms.CharField(label="New category", max_length=50)
+    new_category = forms.CharField(label="New category", max_length=255)
 
     # Django-admin 이 선택한 PK 를 넘길 때 쓰는 hidden 필드
     _selected_action = forms.CharField(widget=forms.MultipleHiddenInput)

@@ -28,10 +28,10 @@ const (
 
 /* ─────────── B. 공통 유틸 ─────────── */
 
-var invalid = regexp.MustCompile(`[<>:"/\\|?*]`)
+var invalid = regexp.MustCompile(`[%<>:"/\\|?*\x00-\x1f]`)
 
 func safeName(s string) string {
-	return invalid.ReplaceAllString(strings.ReplaceAll(s, "|", "%7C"), "_")
+	return invalid.ReplaceAllStringFunc(s, func(ch string) string { return fmt.Sprintf("%%%02X", ch[0]) })
 }
 
 // HTML 태그 제거용 간단 토크나이저
@@ -174,10 +174,35 @@ func mergedUnits(units []string, history bool, menu []any) []string {
 
 /* ---- 2) DSL 파서 ---- */
 
-func parseSpec(spec string) (msgType string, path []pathSeg, option string) {
-	headTail := strings.SplitN(spec, "@", 2)
-	msgType, tail := headTail[0], headTail[1]
+type attrFilter struct {
+	keys  []string
+	value any
+}
 
+var messageRE = regexp.MustCompile(`^[\w-]+`)
+var attrRE = regexp.MustCompile(`^\[([\w-]+(?:\.[\w-]+)*)\s*=\s*("(?:[^"\\]|\\.)*"|true|false|null|-?\d+(?:\.\d+)?)\]`)
+var targetRE = regexp.MustCompile(`^[\w-]+(?:\[o?\])?(?:\.[\w-]+(?:\[o?\])?)*(?:#(?:lines|quote|tokenize))?(?:\|merge)?$`)
+
+func parseSpec(spec string) (msgType string, filters []attrFilter, path []pathSeg, option, operator string, err error) {
+	msgType = messageRE.FindString(spec)
+	rest := spec[len(msgType):]
+	for strings.HasPrefix(rest, "[") {
+		attr := attrRE.FindStringSubmatch(rest)
+		if attr == nil {
+			return "", nil, nil, "", "", fmt.Errorf("invalid attribute in %q", spec)
+		}
+		var value any
+		if err := json.Unmarshal([]byte(attr[2]), &value); err != nil {
+			return "", nil, nil, "", "", err
+		}
+		filters = append(filters, attrFilter{strings.Split(attr[1], "."), value})
+		rest = rest[len(attr[0]):]
+	}
+	target, ok := strings.CutPrefix(rest, "@")
+	if msgType == "" || !ok || !targetRE.MatchString(target) {
+		return "", nil, nil, "", "", fmt.Errorf("invalid selector %q", spec)
+	}
+	tail, operator, _ := strings.Cut(target, "|")
 	pathPart := tail
 	if i := strings.Index(tail, "#"); i != -1 {
 		pathPart, option = tail[:i], tail[i+1:]
@@ -241,9 +266,11 @@ func collectValues(node any, path []pathSeg) []any {
 
 /* ---- 4) Processor 팩토리 ---- */
 
-func makeProcessor(spec string) processor {
-	base, operator, _ := strings.Cut(spec, "|")
-	msgType, path, option := parseSpec(base)
+func makeProcessor(spec string) (processor, error) {
+	msgType, filters, path, option, operator, err := parseSpec(spec)
+	if err != nil {
+		return processor{}, err
+	}
 	hook := hooks[option]
 
 	return processor{
@@ -252,7 +279,24 @@ func makeProcessor(spec string) processor {
 		path:    path,
 		option:  option,
 		match: func(m map[string]any) bool {
-			return m["msg"] == msgType && len(collectValues(m, path)) > 0
+			if m["msg"] != msgType {
+				return false
+			}
+			for _, filter := range filters {
+				var node any = m
+				for _, key := range filter.keys {
+					obj, _ := node.(map[string]any)
+					var ok bool
+					node, ok = obj[key]
+					if !ok {
+						return false
+					}
+				}
+				if node != filter.value {
+					return false
+				}
+			}
+			return true
 		},
 		extract: func(m map[string]any) []string {
 			vals := collectValues(m, path)
@@ -270,19 +314,19 @@ func makeProcessor(spec string) processor {
 			}
 			if operator == "merge" {
 				var menu []any
-				if base == "menu@items[].text" || base == "update_menu_items@items[].text" {
+				if (msgType == "menu" || msgType == "update_menu_items") && strings.HasSuffix(spec, "@items[].text|merge") {
 					menu, _ = m["items"].([]any)
 				}
 				return mergedUnits(out, m["type"] == "formatted-scroller" && m["tag"] == "" && m["start_at_end"] == true, menu)
 			}
 			return out
 		},
-	}
+	}, nil
 }
 
 /* ---- 5) 전체 스펙 → processors ---- */
 
-func processors() []processor {
+func processors(extra []string) ([]processor, error) {
 	specs := []string{
 		"ui-push@text#lines|merge", "menu@items[].text|merge", "update_menu_items@items[].text|merge",
 		"ui-push@body#lines|merge", "ui-push@desc#lines|merge", "ui-push@status#lines|merge", "ui-push@prompt#lines|merge",
@@ -343,7 +387,7 @@ func processors() []processor {
 		"ui-push@text#tokenize",
 		"ui-push@feats[].title",
 		"ui-push@feats[].body",
-		"ui-push@title",
+		"ui-push@title", `ui-push[type="describe-item"]@title`,
 		"ui-state@highlight",
 		"ui-state@text",
 		"update_menu@alt_more",
@@ -355,10 +399,19 @@ func processors() []processor {
 	}
 
 	ps := make([]processor, 0, len(specs))
-	for _, s := range specs {
-		ps = append(ps, makeProcessor(s))
+	seen := make(map[string]bool)
+	for _, s := range append(specs, extra...) {
+		if seen[s] {
+			continue
+		}
+		proc, err := makeProcessor(s)
+		if err != nil {
+			return nil, err
+		}
+		ps = append(ps, proc)
+		seen[s] = true
 	}
-	return ps
+	return ps, nil
 }
 
 /* ─────────── D. tmp writer ─────────── */
@@ -373,19 +426,19 @@ type writerPool struct {
 }
 
 func newWriterPool() *writerPool { return &writerPool{open: make(map[string]*fileWriter)} }
-func (p *writerPool) write(key, val string) {
+func (p *writerPool) write(key, val string) error {
 	p.mu.Lock()
+	defer p.mu.Unlock()
 	fw, ok := p.open[key]
 	if !ok {
-		f, _ := os.Create(filepath.Join(tmpDir, safeName(key)+".tmp"))
+		f, err := os.Create(filepath.Join(tmpDir, safeName(key)+".tmp"))
+		if err != nil {
+			return err
+		}
 		fw = &fileWriter{file: f, writer: bufio.NewWriter(f)}
 		p.open[key] = fw
 	}
-	if enc, err := json.Marshal(val); err == nil {
-		fw.writer.Write(enc)
-		fw.writer.WriteByte('\n')
-	}
-	p.mu.Unlock()
+	return json.NewEncoder(fw.writer).Encode(val)
 }
 func (p *writerPool) closeAll() {
 	p.mu.Lock()
@@ -419,7 +472,9 @@ func processFile(path string, procs []processor, pool *writerPool) error {
 		for _, p := range procs {
 			if p.match(m) {
 				for _, s := range p.extract(m) {
-					pool.write(p.key, s)
+					if err := pool.write(p.key, s); err != nil {
+						return err
+					}
 				}
 			}
 		}
@@ -515,7 +570,11 @@ func main() {
 	fmt.Printf("📄 %d files found\n", total)
 
 	/* 2) 병렬 파싱 */
-	procs := processors()
+	procs, err := processors(os.Args[1:])
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
 	pool := newWriterPool()
 
 	maxParse := runtime.NumCPU() * 4

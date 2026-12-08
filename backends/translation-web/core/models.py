@@ -43,7 +43,7 @@ class TranslationData(models.Model):
 
 
 class Matcher(models.Model):
-    category = models.CharField(max_length=50)
+    category = models.CharField(max_length=255)
 
     # ───── 매칭 조건 ─────
     raw = models.TextField(blank=True)  # null 저장 안 함

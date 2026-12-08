@@ -62,7 +62,7 @@ export default class Translator {
         });
     }
 
-    translate(target, language, category, whole = false) {
+    translate(target, language, category, whole = false, requireLanguage = whole) {
         const result = {
             target, translation: target, status: 'untranslated',      // 주(直) 번역 결과
             totalStatus: 'untranslated' // 집계 결과(최외곽에만 남김)
@@ -74,7 +74,7 @@ export default class Translator {
 
         /* 1. O(1) 완전 일치(raw) 매치 */
         const rawMatcher = cat.rawMap[target];
-        if (rawMatcher && (!whole || typeof rawMatcher.replaceValue === 'string' || rawMatcher.replaceValue?.[language] != null)) {
+        if (rawMatcher && (!requireLanguage || typeof rawMatcher.replaceValue === 'string' || rawMatcher.replaceValue?.[language] != null)) {
             if (this.debug) {
                 result.matcher = rawMatcher;
             }
@@ -89,8 +89,8 @@ export default class Translator {
         let translations = [];        // 하위 번역 모음(여기엔 totalStatus 제거본만 저장)
         for (const matcher of cat.matchers) {
             let regexp = matcher.regexp;
+            if (requireLanguage && typeof matcher.replaceValue !== 'string' && matcher.replaceValue?.[language] == null) continue;
             if (whole) {
-                if (typeof matcher.replaceValue !== 'string' && matcher.replaceValue?.[language] == null) continue;
                 matcher.wholeRegexp ??= new RegExp(`^(?:${regexp.source})(?![\\s\\S])`, regexp.flags.replace(/[gy]/g, ''));
                 regexp = matcher.wholeRegexp;
             }

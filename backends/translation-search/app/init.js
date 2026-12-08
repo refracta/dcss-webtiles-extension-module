@@ -46,7 +46,7 @@ function bulkSend(lines) {
 /* ─── 3. 단일 파일 스트리밍 색인 ─── */
 async function indexFile(file) {
     return new Promise((resolve, reject) => {
-        const src = path.basename(file, '.json').replaceAll('%7C', '|');
+        const src = path.basename(file, '.json').replace(/%([\da-f]{2})/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
         const stream = fs.createReadStream(file).pipe(StreamArray.withParser());
 
         let buf = [];

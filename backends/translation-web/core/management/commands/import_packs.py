@@ -3,6 +3,7 @@ import time
 import hashlib
 from itertools import islice
 from pathlib import Path
+from urllib.parse import unquote
 
 from django.conf import settings
 from django.core.management.base import BaseCommand
@@ -77,7 +78,7 @@ class Command(BaseCommand):
             if data is None:
                 continue
 
-            source = f.stem.replace("%7C", "|")                      # 파일 이름이 source
+            source = unquote(f.stem)                      # 파일 이름이 source
             recs   = data if isinstance(data, list) else data.get("messages", [])
 
             # 이미 존재하는 content 값 미리 조회

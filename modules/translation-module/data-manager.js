@@ -25,7 +25,24 @@ export default class DataManager {
 
     /* ---------- DSL 파서 ---------- */
     static parseSpec = (spec) => {
-        const [head, tail] = spec.split("@");
+        const message = /^[\w-]+/.exec(spec);
+        if (!message) return null;
+        const msgType = message[0];
+        const filters = [];
+        let rest = spec.slice(msgType.length);
+        while (rest.startsWith("[")) {
+            const attr = /^\[([\w-]+(?:\.[\w-]+)*)\s*=\s*("(?:[^"\\]|\\.)*"|true|false|null|-?\d+(?:\.\d+)?)\]/.exec(rest);
+            if (!attr) return null;
+            try {
+                filters.push({keys: attr[1].split("."), value: JSON.parse(attr[2])});
+            } catch {
+                return null;
+            }
+            rest = rest.slice(attr[0].length);
+        }
+        if (!rest.startsWith("@")) return null;
+        const tail = rest.slice(1);
+        if (!/^[\w-]+(?:\[(?:o)?\])?(?:\.[\w-]+(?:\[(?:o)?\])?)*(?:#[\w-]+)?(?:\|[\w-]+)*$/.test(tail)) return null;
         const [source, ...operators] = tail.split("|");
         const [pathPart, option] = source.split("#");
 
@@ -37,12 +54,12 @@ export default class DataManager {
             return {key: seg, isArray: false, isObjArray: false};
         });
 
-        return {msgType: head, path, option: option ?? null, operators};
+        return {msgType, filters, base: msgType + rest, path, option: option ?? null, operators};
     };
 
     /* ---------- 값 수집 ---------- */
     static collectValues = (obj, path, res = [], keepGaps = false) => {
-        if (obj == null) {
+        if (obj == null || typeof obj !== "object" || !Object.hasOwn(obj, path[0].key)) {
             if (keepGaps) res.push(undefined);
             return res;
         }
@@ -50,8 +67,8 @@ export default class DataManager {
 
         const nodes = isArray
             ? isObjArray
-                ? Object.values(obj[key] ?? {})           // [o]
-                : (obj[key] ?? [])                        // []
+                ? Object.values(obj[key] && typeof obj[key] === "object" ? obj[key] : {})
+                : (Array.isArray(obj[key]) ? obj[key] : [])                        // []
             : [obj[key]];                               // 단일
 
         nodes.forEach((node) =>
@@ -64,18 +81,18 @@ export default class DataManager {
 
     /* ---------- 값 복원 ---------- */
     static restoreValues = (obj, path, injector) => {
-        if (!obj) return;
+        if (!obj || typeof obj !== "object" || !Object.hasOwn(obj, path[0].key)) return;
         const [{key, isArray, isObjArray}, ...rest] = path;
 
         // nodes: [값], keys: 각 값의 식별자(인덱스 또는 객체키)
         let nodes, keys;
         if (isArray) {
             if (isObjArray) {
-                const entries = Object.entries(obj[key] ?? {});      // {k: v}...
+                const entries = Object.entries(obj[key] && typeof obj[key] === "object" ? obj[key] : {});
                 nodes = entries.map((e) => e[1]);
                 keys = entries.map((e) => e[0]);
             } else {
-                nodes = obj[key] ?? [];
+                nodes = Array.isArray(obj[key]) ? obj[key] : [];
                 keys = nodes.map((_, i) => i);
             }
         } else {
@@ -87,20 +104,10 @@ export default class DataManager {
             if (rest.length) {
                 DataManager.restoreValues(node, rest, injector);
             } else {
-                // 리프 자체가 배열(예: labels[])인 경우
-                if (isArray && Array.isArray(node)) {
-                    node.forEach((v, i) => {
-                        node[i] = injector(v);
-                    });
-                } else if (node != null) {
-                    const newVal = injector(node);
-                    if (isArray) {
-                        if (isObjArray) obj[key][keys[idx]] = newVal;
-                        else obj[key][idx] = newVal;
-                    } else {
-                        obj[key] = newVal;
-                    }
-                }
+                if (node == null) return;
+                const newVal = injector(node);
+                if (isArray) obj[key][keys[idx]] = newVal;
+                else obj[key] = newVal;
             }
         });
     };
@@ -165,40 +172,69 @@ export default class DataManager {
     }
 
     static translationPlan(categories, debug = false) {
-        const pipelineKeys = new Set(Object.keys(categories).filter(key => key.includes("|") && key.includes("@")));
+        const groups = new Map();
+        const keys = new Set([...Object.keys(DataManager.processors), ...Object.keys(categories)]);
         if (debug) {
             for (const base of ["ui-push@text#lines", "menu@items[].text", "update_menu_items@items[].text",
                 "ui-push@status#lines", "ui-push@body#lines", "ui-push@desc#lines", "ui-push@prompt#lines"]) {
-                pipelineKeys.add(base + "|merge");
+                keys.add(base + "|merge");
             }
         }
-        // Check joined English units before legacy matchers translate their fragments.
-        const plan = [];
-        for (const key of pipelineKeys) {
-            const {option, operators} = DataManager.parseSpec(key);
-            if (option && !Object.hasOwn(DataManager.optionHooks, option)) continue;
-            if (operators.every(name => Object.hasOwn(listOperators, name))) {
-                plan.push({key, processor: DataManager.makeProcessor(key), pipeline: true});
+        for (const key of keys) {
+            if (!key.includes("@") || (!debug && !Object.hasOwn(categories, key))) continue;
+            const spec = DataManager.parseSpec(key);
+            if (!spec || (spec.option && !Object.hasOwn(DataManager.optionHooks, spec.option)) ||
+                !spec.operators.every(name => Object.hasOwn(listOperators, name))) continue;
+            if (!groups.has(spec.base)) {
+                groups.set(spec.base, {
+                    key: spec.base,
+                    processor: DataManager.processors[spec.base] ?? DataManager.makeProcessor(spec.base),
+                    pipeline: spec.operators.length > 0,
+                    variants: []
+                });
             }
+            groups.get(spec.base).variants.push({key, filters: spec.filters});
         }
-        for (const [key, processor] of Object.entries(DataManager.processors)) {
-            if (debug || Object.hasOwn(categories, key)) plan.push({key, processor});
+        for (const {variants} of groups.values()) {
+            variants.sort((a, b) => b.filters.length - a.filters.length);
         }
-        return plan;
+        // Join wrapped English text before translating the individual rows.
+        return [...groups.values()].sort((a, b) => Number(b.pipeline) - Number(a.pipeline));
+    }
+
+    static matchesFilters(data, filters) {
+        return filters.every(({keys, value}) => {
+            let node = data;
+            for (const key of keys) {
+                if (node === null || typeof node !== "object" || !Object.hasOwn(node, key)) return false;
+                node = node[key];
+            }
+            return node === value;
+        });
     }
 
     static translatePacket(data, plan, translator, language, debug = false) {
-        for (const {key, processor, pipeline} of plan) {
-            if (!processor.match(data)) continue;
+        // Select on the incoming packet, even if another rule translates a filter property.
+        const applicable = plan.filter(({processor}) => processor.match(data)).map(group => ({
+            ...group, variants: group.variants.filter(v => DataManager.matchesFilters(data, v.filters))
+        }));
+        for (const {key, processor, pipeline, variants} of applicable) {
+            if (!variants.length) continue;
             const list = processor.extract(data);
             const translate = text => {
-                const result = translator.translate(text, language, key, !!pipeline);
-                if (debug) {
-                    const params = new URLSearchParams({category: key, raw: text, priority: '0'});
-                    console.log(`[TranslationModule] ${key}`, result,
-                        `https://translation.nemelex.cards/admin/core/matcher/add/?${params}`);
+                if (typeof text === 'string') {
+                    for (const variant of variants) {
+                        const requireLanguage = pipeline || variant.filters.length > 0;
+                        const result = translator.translate(text, language, variant.key, pipeline, requireLanguage);
+                        if (debug) {
+                            const params = new URLSearchParams({category: variant.key, raw: text, priority: '0'});
+                            console.log(`[TranslationModule] ${variant.key}`, result,
+                                `https://translation.nemelex.cards/admin/core/matcher/add/?${params}`);
+                        }
+                        if (result.status === 'translated') return result;
+                    }
                 }
-                return result;
+                return {status: 'untranslated', translation: text};
             };
             let values;
             if (pipeline) {
@@ -217,17 +253,17 @@ export default class DataManager {
 
     /* ---------- 프로세서 팩토리 ---------- */
     static makeProcessor = (spec) => {
-        const {msgType, path, option, operators} = DataManager.parseSpec(spec);
+        const {msgType, filters, path, option, operators} = DataManager.parseSpec(spec);
         const hook = DataManager.optionHooks[option] ?? null;
 
         return {
             match: (d) =>
-                d?.msg === msgType &&
+                d?.msg === msgType && DataManager.matchesFilters(d, filters) &&
                 DataManager.collectValues(d, path).some((v) => v != null),
 
             extract: (d) => {
                 const vals = DataManager.collectValues(d, path, [], operators.length > 0);
-                return hook ? vals.flatMap(v => v === undefined ? [undefined] : hook.extract(v)) : vals;
+                return hook ? vals.flatMap(v => typeof v === "string" ? hook.extract(v) : (operators.length ? [undefined] : [])) : vals;
             },
 
             restore: (d, arr, useClone = false) => {
@@ -236,7 +272,7 @@ export default class DataManager {
 
                 if (hook) {
                     const wrapperNext = () => next();
-                    const inject = (node) => hook.restore(node, wrapperNext);
+                    const inject = (node) => typeof node === "string" ? hook.restore(node, wrapperNext) : node;
                     DataManager.restoreValues(out, path, inject);
                 } else {
                     DataManager.restoreValues(out, path, next);
