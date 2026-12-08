@@ -2,6 +2,8 @@
 from django.db import models
 from django.core.exceptions import ValidationError
 from django.utils.translation import gettext_lazy as _
+from django.conf import settings
+from django.utils.crypto import get_random_string, salted_hmac
 from django.db.models import Q
 from django.db.models import Index
 import hashlib
@@ -110,3 +112,19 @@ class Matcher(models.Model):
                 name="uniq_regex_pair",
             ),
         ]
+
+
+def new_key_nonce():
+    return get_random_string(32)
+
+
+class TranslationAPIKey(models.Model):
+    owner = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, primary_key=True)
+    nonce = models.CharField(max_length=32, default=new_key_nonce, editable=False)
+
+    @property
+    def token(self):
+        signature = salted_hmac(
+            "translation-web.api-key.v1", f"{self.owner_id}:{self.nonce}", algorithm="sha256"
+        ).hexdigest()
+        return f"dct_{self.owner_id}.{signature}"

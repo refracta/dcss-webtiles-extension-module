@@ -1,0 +1,13 @@
+{% extends "admin/base_site.html" %}
+{% block content %}
+<div class="col-12 col-lg-9">
+  <label for="api-key">Your API key</label>
+  <input id="api-key" class="form-control text-monospace mb-2" readonly value="{{ key.token }}" autocomplete="off" spellcheck="false">
+  <p>Send this key in the <code>Authorization: Bearer &lt;key&gt;</code> header. It uses your current account permissions.</p>
+  <p><a href="{% url 'translation-api:openapi-view' %}">API reference</a> · <a href="{% url 'translation-api:openapi-json' %}">OpenAPI JSON</a></p>
+  <form method="post">{% csrf_token %}<input type="hidden" name="version" value="{{ key.nonce }}">
+    <button class="btn btn-outline-danger mr-2" type="submit">Rotate key</button>
+    The current key stops working immediately and a new key takes its place.
+  </form>
+</div>
+{% endblock %}

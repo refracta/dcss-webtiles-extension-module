@@ -5,7 +5,7 @@ from django.dispatch import receiver
 from django.db.models.signals import post_save, post_delete
 from django.utils.timezone import now
 
-from .models import Matcher, TranslationData
+from .models import Matcher, TranslationData, TranslationAPIKey
 from .utils import matcher_to_dict, td_to_dict
 from django.contrib.contenttypes.models import ContentType  # ✔
 from django.contrib.admin.models import LogEntry  # ✔ 이 줄 추가
@@ -17,16 +17,16 @@ WEBHOOK = settings.WEBHOOK_URL
 BASE = settings.EXTERNAL_URL.rstrip("/")
 
 
+@receiver(post_save, sender=settings.AUTH_USER_MODEL)
+def provision_api_key(sender, instance, created, raw, using, **kwargs):
+    if created and not raw:
+        TranslationAPIKey.objects.using(using).get_or_create(owner_id=instance.pk)
+
+
 @receiver(pre_delete, sender=Matcher)
 def matcher_pre_delete(sender, instance, **kwargs):
     # 어떤 경로(단일/일괄)든 삭제 전에 username 를 심어 둔다
-    instance._actor = get_current_username()
-
-
-@receiver(post_delete, sender=Matcher)
-def matcher_deleted(sender, instance, **kwargs):
-    # pre_delete 에서 심어둔 값 사용
-    _send_to_discord(_matcher_embed(instance, "deleted"))
+    instance._actor = getattr(instance, "_actor", None) or get_current_username()
 
 
 @receiver(pre_delete, sender=TranslationData)
@@ -130,22 +130,23 @@ def _matcher_embed(instance, action):
             "timestamp": now().isoformat()
         }]
     }
-from django.db import models, transaction
-from .views import build_translation_payload, write_payload
+from django.db import transaction
+from .views import publish_translation_file
 # ─────────────────────────────────────────────────────────────
+def matcher_changed(instance, action):
+    message = _matcher_embed(instance, action)
+    transaction.on_commit(lambda: _send_to_discord(message))
+    transaction.on_commit(publish_translation_file)
+
+
 @receiver(post_save, sender=Matcher)
 def matcher_saved(sender, instance, created, **kwargs):
-    action = "created" if created else "updated"
-    _send_to_discord(_matcher_embed(instance, action))
-    payload = build_translation_payload()
-    transaction.on_commit(lambda *args: write_payload(payload, snapshot=False))
+    matcher_changed(instance, "created" if created else "updated")
 
 
 @receiver(post_delete, sender=Matcher)
 def matcher_deleted(sender, instance, **kwargs):
-    _send_to_discord(_matcher_embed(instance, "deleted"))
-    payload = build_translation_payload()
-    transaction.on_commit(lambda *args: write_payload(payload, snapshot=False))
+    matcher_changed(instance, "deleted")
 
 # ── TranslationData ───────────────────────────────────────
 @receiver(post_save, sender=TranslationData)

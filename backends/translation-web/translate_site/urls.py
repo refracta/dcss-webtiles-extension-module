@@ -5,6 +5,8 @@ from django.conf.urls.static import static
 from django.shortcuts import redirect
 from django.contrib import admin
 from core import views as core_views
+from core.api import api
+from core.api_keys import manage_key
 from django.urls import re_path
 from .views_build import serve_build
 
@@ -14,6 +16,8 @@ urlpatterns = [
     path("statistics/", core_views.user_activity_statistics, name="statistics-json-slash"),
     path("user-statistics/", core_views.user_activity_report, name="user-statistics"),
 
+    path("api/", api.urls),
+    path("admin/api-key/", admin.site.admin_view(manage_key), name="translation-api-key"),
     path("admin/", admin.site.urls),
 
     # (1) build/ 목록 페이지

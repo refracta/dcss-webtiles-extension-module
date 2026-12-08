@@ -183,6 +183,7 @@ JAZZMIN_SETTINGS = {
     "site_title": "Dashboard",
     "site_header": "DCSS Translation",
     "topmenu_links": [
+        {"name": "API key", "url": "translation-api-key"},
         {
             "name": "Generate translation file",
             "url": "generate-translation-file",

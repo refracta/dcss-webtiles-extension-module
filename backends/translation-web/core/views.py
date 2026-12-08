@@ -1,5 +1,6 @@
 import json
-import os
+import shutil
+import tempfile
 import datetime
 import urllib
 from pathlib import Path
@@ -10,6 +11,7 @@ from django.http import HttpResponse, HttpResponseRedirect, JsonResponse
 from django.urls import reverse
 from django.contrib.admin.views.decorators import staff_member_required
 from django.conf import settings
+from django.core.files import locks
 
 from .models import Matcher
 
@@ -254,42 +256,33 @@ def generate_category_graph(matchers: list, svg_path: Path) -> None:
 
     dot.render(svg_path, cleanup=True)
 
-def write_payload(payload: dict, *, snapshot: bool) -> None:
-    """
-    • latest.json / latest.svg 항상 덮어씀
-    • snapshot=True → translation_file_YYYYMMDD_HHMMSS.json + .svg 추가
-    """
+def publish_translation_file(*, snapshot=False):
     root = Path(settings.BUILD_ROOT)
     root.mkdir(parents=True, exist_ok=True)
+    # Read committed matchers under the publication lock so a slower request
+    # cannot overwrite a newer build. Render both files before publishing.
+    with (root.parent / ".translation-build.lock").open("a+b") as lock:
+        locks.lock(lock, locks.LOCK_EX)
+        payload = build_translation_payload()
+        with tempfile.TemporaryDirectory(dir=root) as tmp:
+            stage = Path(tmp)
+            latest = stage / "latest.json"
+            latest.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+            generate_category_graph(payload["matchers"], stage / "latest")
+            name = None
+            if snapshot:
+                stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+                name = f"translation_file_{stamp}"
+                for ext in ("json", "svg"):
+                    artifact = stage / f"{name}.{ext}"
+                    shutil.copyfile(stage / f"latest.{ext}", artifact)
+                    artifact.replace(root / artifact.name)
+            (stage / "latest.svg").replace(root / "latest.svg")
+            latest.replace(root / "latest.json")
+            return f"{name}.json" if snapshot else None
 
-    # 1) 최신 JSON
-    latest_json = root / "latest.json"
-    latest_json.write_text(
-        json.dumps(payload, ensure_ascii=False, indent=2),
-        encoding="utf-8",
-    )
-    # 2) 최신 SVG
-    latest_svg = root / "latest"
-    generate_category_graph(payload.get('matchers', []), latest_svg)
 
-    # 3) 스냅샷
-    if snapshot:
-        ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
-        snap_json = root / f"translation_file_{ts}.json"
-        snap_json.write_text(
-            json.dumps(payload, ensure_ascii=False, indent=2),
-            encoding="utf-8",
-        )
-        snap_svg = root / f"translation_file_{ts}"
-        generate_category_graph(payload.get('matchers', []), snap_svg)
-# ─────────────────────────────────────────────────────────
-# 2) Generate matchers  ─ build/ 에 파일 저장 후 /builds/ 로 redirect
-# ─────────────────────────────────────────────────────────
-# ── 메인 뷰 ───────────────────────────────────────────────────
 @staff_member_required
 def generate_translation_file(request):
-    # 1. 매처 목록 직렬화
-    payload = build_translation_payload()
-    write_payload(payload, snapshot=True)
-    # 5. 목록 페이지로 리다이렉트
+    publish_translation_file(snapshot=True)
     return HttpResponseRedirect(reverse("list-translation-files"))
