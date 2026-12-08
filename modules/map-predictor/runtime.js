@@ -2830,7 +2830,7 @@ export default class MapPredictorRuntime {
     static version = '0.2';
     static author = 'refracta';
     static dependencies = ['IOHook', 'CommandManager', 'RCManager'];
-    static description = '(Alpha) Infers fixed maps and injects client-only magic-mapped terrain.';
+    static description = '(Beta) Infers fixed maps and injects client-only magic-mapped terrain.';
 
     constructor(options = {}) {
         this.dwem = options.dwem || globalThis.DWEM;

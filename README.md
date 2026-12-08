@@ -119,6 +119,45 @@ After reloading Webtiles with the module enabled, run `DWEM.Modules.BasicModule.
 For a longer example, see how TestModule1 exposes chat functions and how IOHook wraps the message handlers in `client` and `comm`. [TestModule1](modules/test-module1/index.js) · [IOHook](modules/io-hook/index.js)
 
 # Module list
+
+- [`IOHook:1.0`](modules/io-hook) — Run a handler before or after Webtiles sends or receives a message.
+
+  ```js
+  DWEM.Modules.IOHook.handle_message.after.addHandler('my-module', ({msg, text}) => {
+      if (msg === 'version') console.log(text);
+  });
+  ```
+
+- [`RCManager:1.0`](modules/rc-manager) — Read `my_module = true` from the RC file when a game starts.
+
+  ```js
+  const {RCManager} = DWEM.Modules;
+  RCManager.addHandlers('my-module', {
+      onGameInitialize: rcfile => {
+          this.enabled = RCManager.getRCOption(rcfile, 'my_module', 'boolean', false);
+      }
+  });
+  ```
+
+- [`SiteInformation:1.0`](modules/site-information) — Get the player's name during play or spectating.
+
+  ```js
+  const site = DWEM.Modules.SiteInformation;
+  const player = site.watching ? site.watching_username : site.current_user;
+  ```
+
+- [`WebSocketFactory:1.0`](modules/websocket-factory) — Open a second Webtiles connection and read its lobby entries.
+
+  ```js
+  const {WebSocketFactory} = DWEM.Modules;
+  WebSocketFactory.ready.then(() => {
+      const socket = WebSocketFactory.create(({msg, username}) => {
+          if (msg === 'lobby_entry') console.log(username);
+          if (msg === 'lobby_complete') socket.close();
+      });
+  });
+  ```
+
 - [`ModuleManager:1.0`](modules/module-manager)
   - Description: This module helps to check and control the loading status of multiple modules.
 
@@ -129,21 +168,8 @@ For a longer example, see how TestModule1 exposes chat functions and how IOHook 
 - [`ConvenienceModule:0.2`](modules/convenience-module)
     - Description: (Beta) This module provides convenience features.
 
-- [`IOHook:1.0`](modules/io-hook)
-    - Description: (Library) This module allows users to add hooks before and after sending and receiving WebSocket
-      data.
-
-- [`SiteInformation:1.0`](modules/site-information)
-    - Description: (Library) This module returns site information to other modules.
-
-- [`WebSocketFactory:1.0`](modules/websocket-factory)
-    - Description: (Library) This module simulates a WebSocket that replicates the user's session.
-
 - [`CNCUserinfo:0.1`](modules/cnc-userinfo)
     - Description: (Beta) This module provides advanced CNC user information.
-
-- [`RCManager:1.0`](modules/rc-manager)
-    - Description: (Library) This module provides features for creating custom RC trigger logic.
 
 - [`CNCBanner:1.0`](modules/cnc-banner)
     - Description: This module sets the banner for the CNC server.
@@ -152,7 +178,7 @@ For a longer example, see how TestModule1 exposes chat functions and how IOHook 
     - Description: (Beta) This module provides CNC server public chat.
 
 - [`MapPredictor:0.2`](modules/map-predictor)
-    - Description: Predicts audited fixed-map terrain from the terrain already observed by the client.
+    - Description: (Beta) Predicts audited fixed-map terrain from the terrain already observed by the client.
 
 # Notes
 

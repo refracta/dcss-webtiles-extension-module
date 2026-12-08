@@ -53,7 +53,7 @@ export default class MapPredictor {
     static version = '0.2';
     static author = 'refracta';
     static dependencies = ['IOHook', 'CommandManager', 'RCManager'];
-    static description = '(Alpha) Predicts fixed maps with client-only inferred terrain.';
+    static description = '(Beta) Predicts fixed maps with client-only inferred terrain.';
 
     constructor(options = {}) {
         this.dwem = options.dwem || globalThis.DWEM;
