@@ -2,15 +2,33 @@
 {% block content %}
 <div class="col-12 col-lg-9">
   <label for="api-key">Your API key</label>
-  <input id="api-key" class="form-control text-monospace mb-2" readonly value="{{ key.token }}" autocomplete="off" spellcheck="false">
+  <div class="input-group mb-2">
+    <input id="api-key" class="form-control text-monospace" readonly value="{{ key.token }}" autocomplete="off" spellcheck="false">
+    <div class="input-group-append">
+      <button id="copy-api-key" type="button" class="btn btn-outline-secondary" title="Copy API documentation links and key" aria-live="polite">Copy</button>
+    </div>
+  </div>
   <p>Send this key in the <code>Authorization: Bearer &lt;key&gt;</code> header. It uses your current account permissions.</p>
   <form method="post">{% csrf_token %}<input type="hidden" name="version" value="{{ key.nonce }}">
     <button class="btn btn-outline-danger mr-2" type="submit">Rotate key</button>
     The current key stops working immediately and a new key takes its place.
   </form>
-  <h2 class="h5 mt-4">How translation works</h2>
-  <p>{{ overview }}</p>
-  <p><a href="{{ module_source }}">TranslationModule on GitHub</a> · <a href="{{ matcher_guide }}">Matcher authoring guide (Korean)</a></p>
-  <p><a href="{% url 'translation-api:openapi-view' %}">API reference</a> · <a href="{% url 'translation-api:openapi-json' %}">OpenAPI JSON</a></p>
+  <p class="mt-3"><a id="api-reference" href="{% url 'translation-api:openapi-view' %}">API reference</a> · <a id="api-schema" href="{% url 'translation-api:openapi-json' %}">OpenAPI JSON</a></p>
 </div>
+<script>
+  document.getElementById('copy-api-key').addEventListener('click', async function () {
+    const text = [
+      'API reference: ' + document.getElementById('api-reference').href,
+      'OpenAPI JSON: ' + document.getElementById('api-schema').href,
+      'Authorization: Bearer ' + document.getElementById('api-key').value,
+    ].join('\n');
+    try {
+      await navigator.clipboard.writeText(text);
+      this.textContent = 'Copied';
+    } catch {
+      this.textContent = 'Copy failed';
+    }
+    setTimeout(() => { this.textContent = 'Copy'; }, 2000);
+  });
+</script>
 {% endblock %}
