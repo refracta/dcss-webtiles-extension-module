@@ -134,8 +134,7 @@ For a longer example, see how TestModule1 exposes chat functions and how IOHook 
   const {RCManager} = DWEM.Modules;
   RCManager.addHandlers('my-module', {
       onGameInitialize: rcfile => {
-          // Only a watch request includes the watched player's username.
-          const option = RCManager.session.username ? 'my_module_watch' : 'my_module_play';
+          const option = RCManager.session.game_id ? 'my_module_play' : 'my_module_watch';
           this.enabled = RCManager.getRCOption(rcfile, option, 'boolean', false);
       }
   });
