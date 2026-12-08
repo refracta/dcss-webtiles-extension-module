@@ -128,7 +128,7 @@ For a longer example, see how TestModule1 exposes chat functions and how IOHook 
   });
   ```
 
-- [`RCManager:1.0`](modules/rc-manager) — Read `my_module = true` from the RC file when a game starts.
+- [`RCManager:1.0`](modules/rc-manager) — During play, RCManager requests your RC over the game socket with `get_rc` by default. When spectating, it fetches the watched player’s RC for that game version through the RC proxy. Both paths pass the RC text to `onGameInitialize(rcfile)`.
 
   ```js
   const {RCManager} = DWEM.Modules;
