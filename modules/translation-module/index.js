@@ -123,6 +123,17 @@ export default class TranslationModule {
         const {SourceMapperRegistry: SMR} = DWEM;
         this.DataManager = DataManager;
 
+        // Adjacent table rows share the stat width, including drained values such as "8 (18)".
+        const koreanStatsStyle = document.createElement('style');
+        koreanStatsStyle.textContent = `
+            #stats_rightcolumn > div:has(> #stats_doom_ui, > #stats_contam_ui) {
+                display: table-row;
+                > span { display: table-cell; }
+                > :is(#stats_str, #stats_int) { padding-inline: 1ch 2ch; }
+                > span > .stats_caption { margin-left: 0 !important; }
+            }
+        `;
+
         function playerUIInjector() {
             const original_update_stats_pane = update_stats_pane;
 
@@ -302,6 +313,9 @@ export default class TranslationModule {
                             console.log(`[TranslationModule] Matchers file loaded (${this.matchers.length}):`, this.matchers);
                         }
                         this.translator = new Translator(this.matchers, DataManager.functions, this.config.translationDebug);
+                        if (this.config.translationLanguage === 'ko') {
+                            document.head.appendChild(koreanStatsStyle);
+                        }
                         let plan = DataManager.translationPlan(this.translator.categories, this.config.translationDebug);
                         IOHook.handle_message.before.addHandler('translation-handler', data => {
                             DataManager.translatePacket(data, plan, this.translator, this.config.translationLanguage, this.config.translationDebug);
@@ -354,6 +368,7 @@ export default class TranslationModule {
                     console.error(e);
                 }
             }, onGameEnd: () => {
+                koreanStatsStyle.remove();
                 this.unloadTranslationFont();
                 IOHook.handle_message.before.removeHandler('translation-handler');
             }
