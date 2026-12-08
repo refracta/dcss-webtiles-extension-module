@@ -18,6 +18,15 @@ from .models import Matcher, TranslationAPIKey
 from .views import _to_dict, publish_translation_file
 
 
+MODULE_SOURCE = "https://github.com/refracta/dcss-webtiles-extension-module/tree/main/modules/translation-module"
+MATCHER_GUIDE = "https://docs.google.com/document/d/1AFNN3L139L3U9cMPNpFOViutlpaJ2rCdiJtkJ0g2ykY/edit"
+SYSTEM_OVERVIEW = (
+    "DCSS Translation stores translation rules called matchers for Dungeon Crawl Stone Soup WebTiles. "
+    "When a game or spectator session starts with translation enabled, DWEM’s TranslationModule loads "
+    "the published matchers and translates incoming game messages in the browser."
+)
+
+
 class TranslationKey(HttpBearer):
     def authenticate(self, request, token):
         parts = re.fullmatch(r"dct_([1-9][0-9]{0,17})\.([a-f0-9]{64})", token)
@@ -29,13 +38,27 @@ class TranslationKey(HttpBearer):
 
 api = NinjaAPI(
     title="DCSS Translation API", version="1.0.0", urls_namespace="translation-api",
-    description="Use the API key from the DCSS Translation admin menu as a Bearer token. "
-                "Keys inherit the owner's current Django permissions. Rotating a key invalidates the previous one immediately.",
+    description=(
+        f"{SYSTEM_OVERVIEW}\n\n"
+        "A matcher's category selects the text to translate. For example, `menu@items[].text` selects "
+        "the text of each menu entry. The matcher tests that text against `raw` or `regex` and uses "
+        "the replacement for the configured language (`replaceValue.ko` for `translation_language = ko`). "
+        f"[Matcher authoring guide (Korean)]({MATCHER_GUIDE})\n\n"
+        "Saving or deleting a matcher automatically updates the default translation file at `/build/latest.json`. "
+        "Use `POST /api/v1/builds/` when you also want a dated snapshot.\n\n"
+        "Use the API key from the DCSS Translation admin menu as a Bearer token. "
+        "Keys inherit the owner's current Django permissions. Rotating a key invalidates the previous one immediately."
+    ),
+    openapi_extra={"externalDocs": {"description": "TranslationModule source on GitHub", "url": MODULE_SOURCE}},
     auth=TranslationKey(),
 )
 
 
 class Discovery(Schema):
+    description: str
+    translationModule: str
+    matcherGuide: str
+    latestBuild: str
     openapi: str
     docs: str
     apiKey: str
@@ -46,7 +69,9 @@ class Discovery(Schema):
 @api.get("/", auth=None, response=Discovery, operation_id="discoverTranslationApi", tags=["Discovery"])
 def discover(request):
     """Find API operations, their schemas and the personal key page."""
-    return {"openapi": reverse("translation-api:openapi-json"), "docs": reverse("translation-api:openapi-view"),
+    return {"description": SYSTEM_OVERVIEW, "translationModule": MODULE_SOURCE, "matcherGuide": MATCHER_GUIDE,
+            "latestBuild": reverse("serve-build", args=["latest.json"]),
+            "openapi": reverse("translation-api:openapi-json"), "docs": reverse("translation-api:openapi-view"),
             "apiKey": reverse("translation-api-key"), "matchers": reverse("translation-api:list_matchers"),
             "generate": reverse("translation-api:generate")}
 
