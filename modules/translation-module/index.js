@@ -1,6 +1,10 @@
 import DataManager from "./data-manager.js";
 import Translator from "./translator.js";
 
+const privateServerMessages = new Set([
+    'login_cookie', 'admin_log', 'admin_pw_reset_done', 'start_change_email', 'change_email_done', 'rcfile_contents'
+]);
+
 export default class TranslationModule {
     static name = 'TranslationModule';
     static version = '0.1';
@@ -318,7 +322,11 @@ export default class TranslationModule {
                         }
                         let plan = DataManager.translationPlan(this.translator.categories, this.config.translationDebug);
                         IOHook.handle_message.before.addHandler('translation-handler', data => {
-                            DataManager.translatePacket(data, plan, this.translator, this.config.translationLanguage, this.config.translationDebug);
+                            const debug = this.config.translationDebug && typeof data?.msg === 'string' && !privateServerMessages.has(data.msg);
+                            if (debug) {
+                                console.log('[TranslationModule] data received:', DataManager.clone(data));
+                            }
+                            DataManager.translatePacket(data, plan, this.translator, this.config.translationLanguage, debug);
                         });
                         this.sendMessage(`<cyan>[TranslationModule]</cyan> ${matchers.length} matcher data loaded successfully. (${new Date(time).toLocaleString()}) / Thanks to ${messages[0]}`)
                         if (this.config.language && this.config.language !== 'en') {
