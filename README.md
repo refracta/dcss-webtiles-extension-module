@@ -158,6 +158,14 @@ For a longer example, see how TestModule1 exposes chat functions and how IOHook 
   });
   ```
 
+  Once Webtiles has saved your login cookie, you can sign in on a second socket as the same user. `login()` requests a replacement cookie and `handle_login_cookie()` saves it for the next connection. [CNCPublicChat example](modules/cnc-public-chat/index.js)
+
+  ```js
+  const {WebSocketFactory} = DWEM.Modules;
+  const socket = WebSocketFactory.create(data => WebSocketFactory.handle_login_cookie(data));
+  socket.onopen = () => WebSocketFactory.login(socket);
+  ```
+
 - [`ModuleManager:1.0`](modules/module-manager)
   - Description: This module helps to check and control the loading status of multiple modules.
 
