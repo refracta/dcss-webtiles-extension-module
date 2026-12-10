@@ -130,6 +130,7 @@ export default class TranslationModule {
         // Adjacent table rows share the stat width, including drained values such as "8 (18)".
         const koreanStatsStyle = document.createElement('style');
         koreanStatsStyle.textContent = `
+            #ui-stack :is(.describe-spell, .describe-item) > .body { word-break: keep-all; overflow-wrap: anywhere; }
             #stats_rightcolumn > div:has(> #stats_doom_ui, > #stats_contam_ui) {
                 display: table-row;
                 > span { display: table-cell; }
@@ -183,6 +184,7 @@ export default class TranslationModule {
                     $("#stats_rightcolumn span:contains('Dex:')").text(translate("Dex:", 'interface@stats.text'))
                     $("#stats_rightcolumn span:contains('Place:')").text(translate("Place:", 'interface@stats.text'))
                     $("#stats_rightcolumn span:contains('Time:')").text(translate("Time:", 'interface@stats.text'))
+                    $("#stats_time_caption:contains('Turn:')").text(translate("Turn:", 'interface@stats.text'));
                     $("#stats_rightcolumn span:contains('Gold:')").text(translate("Gold:", 'interface@stats.text'))
                     $("#stats_rightcolumn span.stats_caption:contains('Doom:')").text(translate("Doom:", 'interface@stats.text'))
                     $("#stats_contam_ui > .stats_caption").text(translate("Contam:", 'interface@stats.text'));
@@ -192,6 +194,111 @@ export default class TranslationModule {
 
         const playerUIMapper = SMR.getSourceMapper('BeforeReturnInjection', `!${playerUIInjector.toString()}()`);
         SMR.add('./player', playerUIMapper);
+
+        // WTrec can load the archived client after RequireJS hooks have run.
+        // Apply the same dictionary to labels that the client renders itself.
+        let labelFrame = 0;
+        let statsElement;
+        let statsObserver;
+        let tooltipObserver;
+        let tooltipElement;
+        const translateLabel = (source, category) => {
+            const result = this.translator.translate(source, this.config.translationLanguage, category);
+            return result.status === 'translated' ? result.translation : source;
+        };
+        const translateTooltip = () => {
+            if (!tooltipElement) return;
+            const walker = document.createTreeWalker(tooltipElement, NodeFilter.SHOW_TEXT);
+            while (walker.nextNode()) {
+                const node = walker.currentNode;
+                const value = translateLabel(node.data, 'interface@mouse.text');
+                if (node.data !== value) node.data = value;
+            }
+        };
+        const alignedTables = new WeakSet();
+        const alignMonsterTables = popup => {
+            for (const table of popup.querySelectorAll('.body pre')) {
+                if (alignedTables.has(table)) continue;
+                alignedTables.add(table);
+                if (table.firstElementChild?.matches('span') && /^체력:/.test(table.textContent)) {
+                    for (const cell of table.querySelectorAll(':scope > span')) {
+                        cell.style.display = 'inline-block';
+                        cell.style.width = '16ch';
+                    }
+                    continue;
+                }
+                if (!/^공격 {2,}최대 피해/.test(table.textContent) || table.querySelector(':not(br)')) continue;
+                const grid = document.createDocumentFragment();
+                let row = 1;
+                let columns = 0;
+                for (const node of table.childNodes) {
+                    if (node.nodeName === 'BR') {
+                        row++;
+                        continue;
+                    }
+                    const values = node.textContent.trimEnd().split(/ {2,}/);
+                    columns = Math.max(columns, values.length);
+                    values.forEach((value, column) => {
+                        const cell = document.createElement('span');
+                        cell.style.gridArea = row + ' / ' + (column + 1);
+                        cell.textContent = value;
+                        grid.append(cell);
+                    });
+                }
+                table.replaceChildren(grid);
+                table.style.display = 'grid';
+                table.style.gridTemplateColumns = 'repeat(' + columns + ', max-content)';
+                table.style.columnGap = '2ch';
+            }
+        };
+        const updateClientLabels = () => {
+            labelFrame = 0;
+            const stats = document.querySelector('#stats');
+            if (stats && stats !== statsElement) {
+                statsObserver?.disconnect();
+                statsElement = stats;
+                statsObserver = new MutationObserver(() => queueClientLabels({msg: 'player'}));
+                for (const label of stats.querySelectorAll('#stats_hpline > .stats_caption, #stats_time_caption, #stats_wizmode, #stats_species_god')) {
+                    statsObserver.observe(label, {childList: true, characterData: true, subtree: true});
+                }
+            }
+            for (const label of stats?.querySelectorAll('.stats_caption, #stats_wizmode, #stats_species_god') || []) {
+                const source = label.textContent;
+                if (!/[A-Za-z]/.test(source) || label.childElementCount) continue;
+                let category = 'interface@stats.text';
+                if (label.closest('#stats_hpline')) category = 'ui-panel@stats';
+                if (label.id === 'stats_wizmode') category = 'interface@stats.mode';
+                if (label.id === 'stats_species_god') category = source.includes(' of ') ? 'interface@stats.species_god' : 'species-names';
+                const value = translateLabel(source, category);
+                if (value !== source) label.textContent = value;
+            }
+            const selector = '.footer .paneset .pane, .god-favour td:first-child, .god-powers .power:first-child > div';
+            for (const popup of document.querySelectorAll('#ui-stack :is(.describe-god, .describe-monster)')) {
+                if (popup.matches('.describe-monster')) alignMonsterTables(popup);
+                for (const label of popup.querySelectorAll(selector)) {
+                    const walker = document.createTreeWalker(label, NodeFilter.SHOW_TEXT);
+                    while (walker.nextNode()) {
+                        const node = walker.currentNode;
+                        const value = node.data.replace(/\(Cost\)|[A-Za-z]+(?:[ \n]+[A-Za-z]+)*/g, source =>
+                            translateLabel(source.replace(/\s+/g, ' '), 'interface@popup.text'));
+                        if (node.data !== value) node.data = value;
+                    }
+                }
+            }
+            const tooltip = document.querySelector('#tooltip');
+            if (tooltip && tooltip !== tooltipElement) {
+                tooltipObserver?.disconnect();
+                tooltipElement = tooltip;
+                tooltipObserver = new MutationObserver(translateTooltip);
+                tooltipObserver.observe(tooltip, {childList: true, subtree: true});
+                translateTooltip();
+            }
+        };
+        const queueClientLabels = data => {
+            if (!labelFrame && ['player', 'ui-push', 'ui-state', 'game_client'].includes(data.msg)) {
+                labelFrame = requestAnimationFrame(updateClientLabels);
+            }
+        };
 
         function mouseControlInjector() {
             const {TranslationModule} = DWEM.Modules;
@@ -328,6 +435,11 @@ export default class TranslationModule {
                             }
                             DataManager.translatePacket(data, plan, this.translator, this.config.translationLanguage, debug);
                         });
+                        IOHook.handle_message.after.removeHandler('translation-client-labels');
+                        if (this.config.translationLanguage === 'ko' && this.translator.categories['interface@popup.text']) {
+                            IOHook.handle_message.after.addHandler('translation-client-labels', queueClientLabels);
+                            queueClientLabels({msg: 'game_client'});
+                        }
                         this.sendMessage(`<cyan>[TranslationModule]</cyan> ${matchers.length} matcher data loaded successfully. (${new Date(time).toLocaleString()}) / Thanks to ${messages[0]}`)
                         if (this.config.language && this.config.language !== 'en') {
                             this.sendMessage(`<cyan>[TranslationModule]</cyan> <red>Do not use the "language = ${this.config.language}" option together with the translation_language option, as this may result in incorrect translation.</red>`)
@@ -376,6 +488,13 @@ export default class TranslationModule {
                     console.error(e);
                 }
             }, onGameEnd: () => {
+                cancelAnimationFrame(labelFrame);
+                labelFrame = 0;
+                tooltipObserver?.disconnect();
+                tooltipElement = undefined;
+                statsObserver?.disconnect();
+                statsElement = undefined;
+                IOHook.handle_message.after.removeHandler('translation-client-labels');
                 koreanStatsStyle.remove();
                 this.unloadTranslationFont();
                 IOHook.handle_message.before.removeHandler('translation-handler');
