@@ -431,7 +431,7 @@ export default class TranslationModule {
                         IOHook.handle_message.before.addHandler('translation-handler', data => {
                             const debug = this.config.translationDebug && typeof data?.msg === 'string' && !privateServerMessages.has(data.msg);
                             if (debug) {
-                                console.log('[TranslationModule] data received:', DataManager.clone(data));
+                                console.info('[TranslationModule] data received:', DataManager.clone(data));
                             }
                             DataManager.translatePacket(data, plan, this.translator, this.config.translationLanguage, debug);
                         });
