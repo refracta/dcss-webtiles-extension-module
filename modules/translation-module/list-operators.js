@@ -97,7 +97,7 @@ export const listOperators = {
         for (let start = 0; start < units.length; start++) {
             let best;
             for (const {end, text} of mergeCandidates(lines, start)) {
-                const result = context.translate(text);
+                const result = context.translate(text, units[start].start, units[end].end);
                 if (result.status === 'translated' && result.translation !== text) best = {end, result};
             }
             if (!best) {

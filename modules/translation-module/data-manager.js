@@ -221,14 +221,19 @@ export default class DataManager {
         for (const {key, processor, pipeline, variants} of applicable) {
             if (!variants.length) continue;
             const list = processor.extract(data);
-            const translate = text => {
+            const translate = (text, start, end = start) => {
                 if (typeof text === 'string') {
                     for (const variant of variants) {
                         const requireLanguage = pipeline || variant.filters.length > 0;
                         const result = translator.translate(text, language, variant.key, pipeline, requireLanguage);
                         if (debug) {
+                            const position = start === end ? start : `${start}-${end}`;
+                            const label = `${variant.key} [${position}]`;
                             const params = new URLSearchParams({category: variant.key, raw: text, priority: '0'});
-                            console.log(`[TranslationModule] ${variant.key}`, result,
+                            console.log('%c<%s:ORIGINAL>%c\n%s\n%c<%s:TRANSLATED>%c\n%s\n%c<%s:RESULT>%c\n%o\n%s\n%s',
+                                'font-weight: bold; color: red', label, '', text,
+                                'font-weight: bold; color: blue', label, '', result.translation,
+                                'font-weight: bold; color: grey', label, '', result, JSON.stringify(result, null, 4),
                                 `https://translation.nemelex.cards/admin/core/matcher/add/?${params}`);
                         }
                         if (result.status === 'translated') return result;
@@ -244,7 +249,7 @@ export default class DataManager {
                     for (let i = unit.start; i <= unit.end; i++) values[i] = unit.values[i - unit.start] ?? null;
                 }
             } else {
-                values = list.map(text => translate(text).translation);
+                values = list.map((text, index) => translate(text, index).translation);
             }
             if (values.some((value, i) => value !== list[i])) processor.restore(data, values.filter((_, i) => list[i] !== undefined));
         }
