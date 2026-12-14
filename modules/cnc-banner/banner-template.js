@@ -225,7 +225,7 @@ export default class BannerTemplate {
 
     getRulesText(locale) {
         return locale === 'ko'
-            ? `<a href="https://archive.nemelex.cards/code_of_conduct.txt">서버 규칙</a>을 준수해주세요.`
+            ? `<a href="https://archive.nemelex.cards/code_of_conduct.ko.txt">서버 규칙</a>을 준수해주세요.`
             : `Please read and follow the <a href="https://archive.nemelex.cards/code_of_conduct.txt">Code of Conduct</a> for this server.`;
     }
 
