@@ -58,7 +58,7 @@ export async function playRandomRecording(signal, play) {
                     const blob = await downloadRecording(url, signal);
                     if (blob.size <= MIN_RANDOM_RECORDING_BYTES) continue;
                     signal.throwIfAborted();
-                    await play(blob);
+                    await play(blob, url);
                     return;
                 } catch (error) {
                     signal.throwIfAborted();
@@ -294,7 +294,7 @@ export default class LobbyActions {
         window.addEventListener('hashchange', cancel, {signal: request.signal});
         window.addEventListener('pagehide', cancel, {signal: request.signal});
         try {
-            const play = file => DWEM.Modules.WTRec.playWTRec(file);
+            const play = (file, sourceUrl) => DWEM.Modules.WTRec.playWTRec(file, {sourceUrl});
             if (url === '') {
                 await playRandomRecording(request.signal, play);
             } else {
@@ -302,7 +302,7 @@ export default class LobbyActions {
                 request.signal.throwIfAborted();
                 window.removeEventListener('hashchange', cancel);
                 window.removeEventListener('pagehide', cancel);
-                await play(file);
+                await play(file, url);
             }
         } catch (error) {
             if (request.signal.aborted) return;

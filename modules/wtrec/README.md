@@ -27,6 +27,7 @@ Arguments
 - Storage: Browser IndexedDB (`dwem-wtrec` / object store `sessions`).
 - `/wtrec list` shows total quota, used, and free space at the end.
 
-Recordings containing server-relayed game commands show the last player input in the
-replay controls, including after seeking. Archives from wtrec-v2.nemelex.cards can
-also be opened with the CNC lobby's `wtrec_url` parameter.
+The replay controls show **Player input** only for HTTPS links from
+`wtrec-v2.nemelex.cards` or `wtrec-v2-json.nemelex.cards` that contain recorded commands.
+This applies to both the lobby URL prompt and the `wtrec_url` parameter.
+Original archive links, random playback and local files omit this row.

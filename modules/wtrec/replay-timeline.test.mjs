@@ -1,7 +1,20 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {ReplayTimeline} from './replay-timeline.js';
-import {createReplayClient, readRecording} from './replay-client.js';
+import {createReplayClient, readRecording, recordingArchive} from './replay-client.js';
+
+test('classifies WTRec links by their exact HTTPS archive host', () => {
+    const path = '/wtrec/player/12%3A34.wtrec';
+    for (const suffix of ['', '-json']) {
+        assert.equal(recordingArchive(`https://wtrec-v2${suffix}.nemelex.cards${path}`), 'v2');
+        assert.equal(recordingArchive(`https://wtrec${suffix}.nemelex.cards${path}?from=wtrec-v2.nemelex.cards`), 'v1');
+    }
+    for (const url of [undefined, 'local.wtrec', 'http://wtrec-v2.nemelex.cards/',
+        'https://wtrec-v2.nemelex.cards.example.org/', 'https://wtrec-v2.nemelex.cards:8443/',
+        'blob:https://wtrec-v2.nemelex.cards/id']) {
+        assert.equal(recordingArchive(url), null);
+    }
+});
 
 function fixture(changes, apply = () => {}) {
     let state = {};

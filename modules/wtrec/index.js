@@ -1,6 +1,6 @@
 import JSZip from 'https://cdn.skypack.dev/jszip@3.10.1';
 
-import {createReplayClient, fetchRecordingBlob, readRecording} from './replay-client.js';
+import {createReplayClient, fetchRecordingBlob, readRecording, recordingArchive} from './replay-client.js';
 import {ReplayTimeline} from './replay-timeline.js';
 
 export default class WTRec {
@@ -160,6 +160,7 @@ export default class WTRec {
             }
         }, {autoplay, speed: Number.isFinite(speed) && speed > 0 ? speed : 10});
 
+        const showPlayerInput = recordingArchive(opts.sourceUrl) === 'v2';
         const keyEvents = [];
         function keyAt(frame) {
             let low = 0, high = keyEvents.length;
@@ -178,7 +179,7 @@ export default class WTRec {
         let hp = null;
         let segment = {start: 0, place: null, depth: null};
         data.forEach((m, i) => {
-            if (m.msg === 'wtrec_input' && typeof m.key === 'string') keyEvents.push(i);
+            if (showPlayerInput && m.msg === 'wtrec_input' && typeof m.key === 'string') keyEvents.push(i);
             if (m.msg === 'game_ended' || m.msg === 'go_lobby') markers.push(i);
             if (m.msg === 'player' && m.wtrec.type === 'receive') {
                 if (['hp', 'hp_max', 'poison_survival', 'real_hp_max'].some(field => m[field] !== undefined)) {
@@ -244,8 +245,7 @@ export default class WTRec {
 
         const currentMsgDisplay = document.createElement('div');
         currentMsgDisplay.style.marginBottom = '2px';
-        const keyDisplay = document.createElement('div');
-        keyDisplay.hidden = keyEvents.length === 0;
+        const keyDisplay = keyEvents.length ? document.createElement('div') : null;
         const currentIndexDisplay = document.createElement('div');
         currentIndexDisplay.style.marginBottom = '2px';
         const totalLengthDisplay = document.createElement('div');
@@ -268,7 +268,7 @@ export default class WTRec {
         statusSection.appendChild(seekStatus);
 
         const updateUI = (originalSleep, adjustedSleep) => {
-            if (keyEvents.length) keyDisplay.textContent = `Player input: ${keyAt(currentIndex)}`;
+            if (keyDisplay) keyDisplay.textContent = `Player input: ${keyAt(currentIndex)}`;
             currentMsgDisplay.textContent = `Current msg: ${data[currentIndex].msg}`;
             currentIndexDisplay.textContent = `Current index: ${currentIndex}`;
             totalLengthDisplay.textContent = `Total length: ${data.length}`;
@@ -283,7 +283,7 @@ export default class WTRec {
 
         updateUI(0, 0);
 
-        statusSection.appendChild(keyDisplay);
+        if (keyDisplay) statusSection.appendChild(keyDisplay);
         statusSection.appendChild(currentMsgDisplay);
         statusSection.appendChild(currentIndexDisplay);
         statusSection.appendChild(totalLengthDisplay);
@@ -1457,20 +1457,13 @@ export default class WTRec {
         }
 
         const params = new URLSearchParams(location.search);
-        let wtrecUrl = params.get('wtrec_url');
-        try {
-            const url = new URL(wtrecUrl);
-            if (!['https://wtrec.nemelex.cards', 'https://wtrec-v2.nemelex.cards',
-                'https://wtrec-json.nemelex.cards', 'https://wtrec-v2-json.nemelex.cards'].includes(url.origin)) wtrecUrl = null;
-        } catch {
-            wtrecUrl = null;
-        }
-        if (wtrecUrl) {
+        const wtrecUrl = params.get('wtrec_url');
+        if (recordingArchive(wtrecUrl)) {
             const wtrecTime = parseInt(params.get('wtrec_time') || '0', 10);
             const autoplay = params.get('wtrec_autoplay') !== 'false';
             const speed = parseFloat(params.get('wtrec_speed') || '10');
             fetchRecordingBlob(wtrecUrl)
-                .then(b => this.playWTRec(b, {startTime: wtrecTime, autoplay, speed}))
+                .then(b => this.playWTRec(b, {sourceUrl: wtrecUrl, startTime: wtrecTime, autoplay, speed}))
                 .catch(error => {
                     console.error('WTRec playback failed', error);
                     alert(`Could not play this WTRec. ${error.message}`);

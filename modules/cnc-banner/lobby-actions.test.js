@@ -24,13 +24,17 @@ test('tries distinct random players until one has a recording over 10 MiB', asyn
         downloads.push(url);
         return download(minimum + 1);
     });
-    let picked;
-    await playRandomRecording(AbortSignal.timeout(5000), blob => { picked = blob; });
+    let picked, sourceUrl;
+    await playRandomRecording(AbortSignal.timeout(5000), (blob, url) => {
+        picked = blob;
+        sourceUrl = url;
+    });
     assert.equal(folders[0], v1 + 'player35/');
     assert.equal(folders.length, 64);
     assert.equal(new Set(folders).size, folders.length);
     assert.deepEqual(downloads, [folders.at(-1).replace('wtrec-json.', 'wtrec.') + 'b.wtrec']);
     assert.equal(picked.size, minimum + 1);
+    assert.equal(sourceUrl, downloads[0]);
 });
 
 test('uses only the original archive and retries files from the same player listing', async t => {

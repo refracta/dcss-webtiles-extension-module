@@ -1,3 +1,16 @@
+export function recordingArchive(url) {
+    if (!url) return null;
+    try {
+        const {protocol, host} = new URL(url);
+        if (protocol !== 'https:') return null;
+        if (host === 'wtrec-v2.nemelex.cards' || host === 'wtrec-v2-json.nemelex.cards') return 'v2';
+        if (host === 'wtrec.nemelex.cards' || host === 'wtrec-json.nemelex.cards') return 'v1';
+    } catch {
+        return null;
+    }
+    return null;
+}
+
 export async function fetchRecordingBlob(url) {
     const response = await fetch(url);
     if (!response.ok) throw new Error(`HTTP ${response.status} while loading ${response.url || url}`);
