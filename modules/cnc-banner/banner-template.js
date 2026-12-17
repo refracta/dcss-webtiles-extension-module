@@ -6,6 +6,16 @@ const SOUND_SUPPORT_ARCE_URL = 'https://crawl.nemelex.cards/?arce_append=%23%20R
 const TRANSLATION_ARCE_URL = 'https://crawl.nemelex.cards/?arce_append=always_show_zot%20%3D%20true%0Atranslation_language%20=%20ko';
 const PROFILES_URL = 'https://profiles.nemelex.cards';
 const ANNIVERSARY_RESULTS_URL = 'https://refracta.github.io/nemelex.cards/cnc-2nd-anniversary-tournament/results.html';
+const MUSICAL_LINK = {
+    url: 'https://www.youtube.com/watch?v=1op0y8MZAMg',
+    ko: '[돌 미제라블] No.3 - 한 턴 반씩 (Let the Talisman Make This Troll) | 2026 뮤지컬 돌죽 4K LIVE',
+    en: '[Dol Misérables] No.3 - A Turn and a Half (Let the Talisman Make This Troll) | 2026 DCSS the Musical 4K LIVE'
+};
+const NETHACK_LINK = {
+    url: 'https://webtiles.nethack.live',
+    ko: ' 넷핵도 웹타일로 플레이 할 수 있다는 것을 아시나요?',
+    en: ' Did you know that NetHack can be played on WebTiles? '
+};
 
 export default class BannerTemplate {
     constructor(donations, chzzkLives) {
@@ -63,7 +73,7 @@ export default class BannerTemplate {
 
         return `
         ${this.getHeaderLink('ko')}
-        ${this.getNethackLink('ko', currentUser)}
+        ${this.getFeaturedLink('ko', currentUser)}
         🏆 <a href="${ANNIVERSARY_RESULTS_URL}"> CNC 2nd Anniversary Tournament 결과 보기</a>
         <br>
         ${this.getInfoPanel('ko', '20px 0 10px 0')}
@@ -84,7 +94,7 @@ export default class BannerTemplate {
             <summary style="cursor: pointer;">당연히 신은 <span style="color: lawngreen">조베</span>겠지?</summary>
             <div style="margin-left: 15px">
                 ${this.getHeaderLink('ko')}
-                ${this.getNethackLink('ko', currentUser)}
+                ${this.getFeaturedLink('ko', currentUser)}
                 🏆 <a href="${ANNIVERSARY_RESULTS_URL}"> CNC 2nd Anniversary Tournament 결과 보기</a>
                 <br>
                 ${this.getInfoPanel('ko', '0 0 10px 0', true)}
@@ -104,7 +114,7 @@ export default class BannerTemplate {
         }
 
         return `${this.getHeaderLink('en')}
-                    ${this.getNethackLink('en', currentUser)}
+                    ${this.getFeaturedLink('en', currentUser)}
                     🏆 <a href="${ANNIVERSARY_RESULTS_URL}"> CNC 2nd Anniversary Tournament Results</a>
                     <br>
                     ${this.getInfoPanel('en', '20px 0 10px 0')}
@@ -125,7 +135,7 @@ export default class BannerTemplate {
             <summary style="cursor: pointer;">Surely your god is <span style="color: lawngreen">Xobeh</span>, right?</summary>
             <div style="margin-left: 15px">
         ${this.getHeaderLink('en')}
-        ${this.getNethackLink('en', currentUser)}
+        ${this.getFeaturedLink('en', currentUser)}
         🏆 <a href="${ANNIVERSARY_RESULTS_URL}"> CNC 2nd Anniversary Tournament Results</a>
         <br>
         ${this.getInfoPanel('en', '0 0 10px 0', true)}
@@ -163,16 +173,16 @@ export default class BannerTemplate {
         <br>`;
     }
 
-    getNethackLink(locale, currentUser) {
-        if (!currentUser) {
+    getFeaturedLink(locale, currentUser) {
+        const now = new Date();
+        const showMusical = now.getFullYear() === 2026 && now.getMonth() === 11;
+        if (!showMusical && !currentUser) {
             return '';
         }
 
-        const text = locale === 'ko'
-            ? ' 넷핵도 웹타일로 플레이 할 수 있다는 것을 아시나요?'
-            : ' Did you know that NetHack can be played on WebTiles? ';
+        const link = showMusical ? MUSICAL_LINK : NETHACK_LINK;
         return `
-        <a href="https://webtiles.nethack.live" style="font-size: small; margin: 0; padding:0; text-decoration: none">${text}</a>
+        <a href="${link.url}" style="font-size: small; margin: 0; padding:0; text-decoration: none">${link[locale]}</a>
         <br>`;
     }
 
