@@ -182,9 +182,10 @@ export default class BannerTemplate {
         const title = MUSICAL_LINK[locale];
         return `
         <style>
-            #banner .cnc-musical-header { position: relative; padding-left: 140px; overflow-wrap: anywhere; }
+            /* Position only the thumbnail so the header cannot cover the floated login form. */
+            #banner .cnc-musical-header { padding-left: 140px; overflow-wrap: anywhere; }
             #banner details .cnc-musical-header { min-height: 72px; }
-            #banner .cnc-musical-header .cnc-musical-thumbnail { position: absolute; top: 0; left: 0; }
+            #banner .cnc-musical-header .cnc-musical-thumbnail { position: absolute; margin-left: -140px; }
             #banner .cnc-musical-thumbnail img { display: block; border-radius: 5px; }
             @media (max-width: 640px), (prefers-reduced-motion: reduce) {
                 #banner .cnc-musical-header { padding-left: 0; }
