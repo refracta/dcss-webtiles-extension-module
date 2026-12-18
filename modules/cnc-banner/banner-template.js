@@ -1,11 +1,13 @@
 import {getAprilFoolsOverlayHTML} from './seasonal-theme.js';
 import BannerTheme from './banner-theme.js';
-import {escapeHtml, getLocale, getModuleBaseUrl, shouldUseAprilFools} from './utils.js';
+import {escapeHtml, getLocale, getModuleBaseUrl, randomChoice, shouldUseAprilFools} from './utils.js';
 
 const SOUND_SUPPORT_ARCE_URL = 'https://crawl.nemelex.cards/?arce_append=%23%20Recommended%20settings%0Asounds_on%20%3D%20true%0Asound_pack%20%2B%3D%20https%3A%2F%2Fsound-packs.nemelex.cards%2FDCSS-UST%2Fv1.0.1.zip%0Asound_pack%20%2B%3D%20https%3A%2F%2Fosp.nemelex.cards%2Fbuild%2Flatest.zip%3A%5B%22init.txt%22%5D%0Aone_SDL_sound_channel%20%3D%20true%0Asound_fade_time%20%3D%200.5%0Abgm_volume%20%3D%200.5';
 const TRANSLATION_ARCE_URL = 'https://crawl.nemelex.cards/?arce_append=always_show_zot%20%3D%20true%0Atranslation_language%20=%20ko';
 const PROFILES_URL = 'https://profiles.nemelex.cards';
 const ANNIVERSARY_RESULTS_URL = 'https://refracta.github.io/nemelex.cards/cnc-2nd-anniversary-tournament/results.html';
+// Each thumbnail is named for the first second to play on YouTube.
+const MUSICAL_START_SECONDS = [4, 23, 28, 31, 41, 80, 84, 87, 116, 121, 125, 129, 137, 146, 165, 169, 173, 186, 199, 203, 216, 220];
 const MUSICAL_LINK = {
     url: 'https://www.youtube.com/watch?v=1op0y8MZAMg',
     ko: '[돌 미제라블] No.3 - 한 턴 반씩 (Let the Talisman Make This Troll) | 2026 뮤지컬 돌죽 4K LIVE',
@@ -72,10 +74,7 @@ export default class BannerTemplate {
         }
 
         return `
-        ${this.getHeaderLink('ko')}
-        ${this.getFeaturedLink('ko', currentUser)}
-        🏆 <a href="${ANNIVERSARY_RESULTS_URL}"> CNC 2nd Anniversary Tournament 결과 보기</a>
-        <br>
+        ${this.getBannerHeader('ko', currentUser)}
         ${this.getInfoPanel('ko', '20px 0 10px 0')}
         ${this.donations.getSummaryHTML('ko')}
         ${this.chzzkLives.getHTML('ko')}
@@ -93,10 +92,7 @@ export default class BannerTemplate {
         <details>
             <summary style="cursor: pointer;">당연히 신은 <span style="color: lawngreen">조베</span>겠지?</summary>
             <div style="margin-left: 15px">
-                ${this.getHeaderLink('ko')}
-                ${this.getFeaturedLink('ko', currentUser)}
-                🏆 <a href="${ANNIVERSARY_RESULTS_URL}"> CNC 2nd Anniversary Tournament 결과 보기</a>
-                <br>
+                ${this.getBannerHeader('ko', currentUser)}
                 ${this.getInfoPanel('ko', '0 0 10px 0', true)}
                 ${this.donations.getSummaryHTML('ko')}
                 ${this.chzzkLives.getHTML('ko')}
@@ -113,10 +109,7 @@ export default class BannerTemplate {
             return this.getAprilFoolsEnglishBanner(currentUser);
         }
 
-        return `${this.getHeaderLink('en')}
-                    ${this.getFeaturedLink('en', currentUser)}
-                    🏆 <a href="${ANNIVERSARY_RESULTS_URL}"> CNC 2nd Anniversary Tournament Results</a>
-                    <br>
+        return `${this.getBannerHeader('en', currentUser)}
                     ${this.getInfoPanel('en', '20px 0 10px 0')}
                     ${this.donations.getSummaryHTML('en')}
                     ${this.chzzkLives.getHTML('en')}
@@ -134,10 +127,7 @@ export default class BannerTemplate {
         <details>
             <summary style="cursor: pointer;">Surely your god is <span style="color: lawngreen">Xobeh</span>, right?</summary>
             <div style="margin-left: 15px">
-        ${this.getHeaderLink('en')}
-        ${this.getFeaturedLink('en', currentUser)}
-        🏆 <a href="${ANNIVERSARY_RESULTS_URL}"> CNC 2nd Anniversary Tournament Results</a>
-        <br>
+        ${this.getBannerHeader('en', currentUser)}
         ${this.getInfoPanel('en', '0 0 10px 0', true)}
         ${this.donations.getSummaryHTML('en')}
         ${this.chzzkLives.getHTML('en')}
@@ -173,17 +163,42 @@ export default class BannerTemplate {
         <br>`;
     }
 
-    getFeaturedLink(locale, currentUser) {
-        const now = new Date();
+    getBannerHeader(locale, currentUser, now = new Date()) {
+        const header = this.getHeaderLink(locale);
+        const resultText = locale === 'ko' ? '결과 보기' : 'Results';
+        const results = `🏆 <a href="${ANNIVERSARY_RESULTS_URL}"> CNC 2nd Anniversary Tournament ${resultText}</a><br>`;
         const showMusical = now.getFullYear() === 2026 && now.getMonth() === 11;
-        if (!showMusical && !currentUser) {
-            return '';
+        if (!showMusical) {
+            const nethack = currentUser
+                ? `<a href="${NETHACK_LINK.url}" style="font-size: small; text-decoration: none">${NETHACK_LINK[locale]}</a><br>`
+                : '';
+            return header + nethack + results;
         }
 
-        const link = showMusical ? MUSICAL_LINK : NETHACK_LINK;
+        // Keep the same clip when login or a lobby refresh redraws the banner.
+        this.musicalStart ??= randomChoice(MUSICAL_START_SECONDS);
+        const url = `${MUSICAL_LINK.url}&amp;t=${this.musicalStart}s`;
+        const image = `${getModuleBaseUrl()}/images/dol-miserables/${locale}/${this.musicalStart}.webp`;
+        const title = MUSICAL_LINK[locale];
         return `
-        <a href="${link.url}" style="font-size: small; margin: 0; padding:0; text-decoration: none">${link[locale]}</a>
-        <br>`;
+        <style>
+            #banner .cnc-musical-header { position: relative; padding-left: 140px; overflow-wrap: anywhere; }
+            #banner details .cnc-musical-header { min-height: 72px; }
+            #banner .cnc-musical-header .cnc-musical-thumbnail { position: absolute; top: 0; left: 0; }
+            #banner .cnc-musical-thumbnail img { display: block; border-radius: 5px; }
+            @media (max-width: 640px), (prefers-reduced-motion: reduce) {
+                #banner .cnc-musical-header { padding-left: 0; }
+                #banner .cnc-musical-thumbnail { display: none; }
+            }
+        </style>
+        <div class="cnc-musical-header">
+            <a class="cnc-musical-thumbnail" href="${url}" target="_blank" rel="noopener noreferrer">
+                <img src="${image}" width="128" height="72" loading="lazy" alt="${title}">
+            </a>
+            ${header}
+            ${results}
+            <a href="${url}" target="_blank" rel="noopener noreferrer" style="font-size: small; text-decoration: none">${title}</a>
+        </div>`;
     }
 
     getInfoPanel(locale, margin, aprilFools = false) {
